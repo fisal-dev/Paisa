@@ -36,7 +36,7 @@ npm run preview
    - **Who has access:** `Anyone`
    - Copy the deployed Web App URL (`https://script.google.com/macros/s/.../exec`).
 
-**Updating the backend:** paste the new `Code.gs`, save, then **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same. Don't create a new deployment, or every device will need the new URL.
+**Backend update:** paste the new `Code.gs` into the Apps Script project **"Paisa API"** → **Deploy → Manage deployments → ✏️ Edit** the existing deployment → **Version: New version → Deploy** (keeps the same URL). Don't create a new deployment, or every device will need the new URL.
 
 ### 2. Cloudflare Pages Frontend
 1. Push this repository to GitHub (or GitLab).
@@ -70,7 +70,7 @@ npm run preview
 
 Open the **Export** dialog from **Home** (download icon in the month header, defaults to the viewed month), **Year** (`Export <year>`, defaults to that year), or **Settings → Export → Export data** (defaults to all years).
 
-- **Periods:** This month (`Paisa_<Month>_<Year>`), This year (`Paisa_<Year>`), or All years (`Paisa_All_Years`), with live entry count & spend preview.
+- **Periods:** This month (`Paisa_Statement_<Month>_<Year>`), This year (`Paisa_Report_<Year>`), or All years (`Paisa_Report_<StartMonth>_<Year>_to_<EndMonth>_<Year>`, or `Paisa_Report_<Month>_<Year>` for a single month), with live entry count & spend preview.
 - **Excel (`.xlsx`, ExcelJS):** Styled report workbook with navy headers, zebra banding, frozen panes, print setup, auto-filter, real UTC Excel dates (`DD-MMM-YYYY`), `"₹"#,##0` currency formatting, and sheets for **Summary** (KPI cards, highlights, top 5 categories), **Entries** (day-grouped for months, flat filtered table for year/all), **By Category** (expense & income subtotals), **Monthly** (year exports), and **Years** (all-years exports).
 - **PDF (`.pdf`, jsPDF + AutoTable):** Print-ready A4 portrait statement with embedded Latin + `₹` Noto Sans fonts, navy header band, KPI cards, inline monthly/yearly bar charts, category share bars, grouped transaction tables with repeating headers, and page footers.
 - **Offline & Bundle Size:** Export libraries and PDF fonts are dynamically imported only when exporting (never in the initial bundle) and cached via Workbox `CacheFirst` (`paisa-export-libs`) so subsequent exports work offline.

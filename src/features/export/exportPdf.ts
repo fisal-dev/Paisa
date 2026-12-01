@@ -164,6 +164,13 @@ export async function generatePdfBlob(
     compress: true,
   });
 
+  doc.setProperties({
+    title: ds.documentTitle,
+    subject: ds.pdfSubtitle,
+    author: 'Paisa',
+    creator: 'Paisa',
+  });
+
   await registerPdfFonts(doc);
 
   // ── Page 1 Navy Header Band ─────────────────────────────────────────────
@@ -420,7 +427,7 @@ export async function generatePdfBlob(
     y = drawSectionTitle(doc, title, y);
 
     const body: RowInput[] = rows.map((cat) => [
-      `   ${cat.name}`,
+      cat.name,
       { content: String(cat.count), styles: { halign: 'center' } },
       { content: formatINR(cat.amount), styles: { halign: 'right', textColor: amountColor } },
       { content: formatPct(cat.share), styles: { halign: 'right' } },
@@ -448,7 +455,7 @@ export async function generatePdfBlob(
       },
       alternateRowStyles: { fillColor: RGB_BAND },
       columnStyles: {
-        0: { cellWidth: 74 },
+        0: { cellWidth: 74, cellPadding: { top: 2.3, right: 2.3, bottom: 2.3, left: 7.5 } },
         1: { cellWidth: 22, halign: 'center' },
         2: { cellWidth: 40, halign: 'right' },
         3: { cellWidth: 46, halign: 'right' },
@@ -459,10 +466,10 @@ export async function generatePdfBlob(
         if (!cat) return;
         const dotRgb = hexToRgb(cat.hex);
 
-        // Color dot in Category column
+        // Color dot in Category column with clear gap before text
         if (data.column.index === 0) {
           doc.setFillColor(...dotRgb);
-          doc.circle(data.cell.x + 3.2, data.cell.y + data.cell.height / 2, 1.35, 'F');
+          doc.circle(data.cell.x + 3.6, data.cell.y + data.cell.height / 2, 1.35, 'F');
         }
 
         // Thin horizontal share bar next to the % in Share column
@@ -678,7 +685,7 @@ export async function generatePdfBlob(
   }
 
   const blob = doc.output('blob');
-  const filename = getExportFilename(period, 'pdf');
+  const filename = getExportFilename(period, 'pdf', ds.entries);
   return { blob, filename };
 }
 

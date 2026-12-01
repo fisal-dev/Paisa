@@ -24,6 +24,7 @@ const SCHEMAS = {
     'createdAt',
     'updatedAt',
     'deleted',
+    'syncedAt',
   ],
   Categories: ['name', 'type', 'icon', 'color', 'order', 'archived'],
   Recurring: [
@@ -43,7 +44,7 @@ const SCHEMAS = {
 
 // Columns forced to plain-text ('@') format so Sheets never auto-converts dates/months
 const TEXT_FORMAT_COLUMNS = {
-  Entries: ['date', 'createdAt', 'updatedAt'],
+  Entries: ['date', 'createdAt', 'updatedAt', 'syncedAt'],
   Recurring: ['startMonth', 'endMonth', 'lastGenerated'],
 };
 
@@ -249,7 +250,8 @@ function handlePull_(ss, payload) {
   const allEntries = readObjects_(ss.getSheetByName('Entries'), SCHEMAS.Entries, normalizeEntryRow_);
   const entries = since
     ? allEntries.filter(function (row) {
-        return row.updatedAt && compareIso_(row.updatedAt, since) > 0;
+        const cursor = row.syncedAt || row.updatedAt;
+        return cursor && compareIso_(cursor, since) > 0;
       })
     : allEntries;
 
@@ -322,13 +324,19 @@ function upsertEntries_(sheet, incomingList, serverTime) {
         continue;
       }
 
-      existingObjs[existingIdx] = buildEntryObj_(raw, id, current.createdAt || serverTime, incomingUpdatedAt);
+      existingObjs[existingIdx] = buildEntryObj_(
+        raw,
+        id,
+        current.createdAt || serverTime,
+        incomingUpdatedAt,
+        serverTime
+      );
       writtenIds.push(id);
       dirty = true;
     } else {
       const createdAt = normalizeIso_(raw.createdAt) || incomingUpdatedAt;
       indexById[id] = existingObjs.length;
-      existingObjs.push(buildEntryObj_(raw, id, createdAt, incomingUpdatedAt));
+      existingObjs.push(buildEntryObj_(raw, id, createdAt, incomingUpdatedAt, serverTime));
       writtenIds.push(id);
       dirty = true;
     }
@@ -414,6 +422,7 @@ function upsertCategories_(ss, incomingList, serverTime) {
       if (nextCat) {
         entries[i].category = nextCat;
         entries[i].updatedAt = serverTime;
+        entries[i].syncedAt = serverTime;
         entriesDirty = true;
       }
     }
@@ -576,6 +585,7 @@ function generateRecurringUnlocked_(ss, serverTime) {
       createdAt: serverTime,
       updatedAt: serverTime,
       deleted: false,
+      syncedAt: serverTime,
     });
 
     existingEntryIds[entryId] = true;
@@ -717,6 +727,20 @@ function ensureSheet_(ss, name) {
         sheet.getRange(2, colIdx + 1, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('@');
       }
     }
+  } else {
+    // Ensure any newly added trailing schema columns (e.g. Entries.syncedAt in L1) exist
+    const headerRow = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    const textCols = TEXT_FORMAT_COLUMNS[name] || [];
+    for (let i = 0; i < headers.length; i++) {
+      if (String(headerRow[i] || '').trim() === '') {
+        sheet.getRange(1, i + 1).setValue(headers[i]);
+        if (textCols.indexOf(headers[i]) !== -1) {
+          sheet
+            .getRange(2, i + 1, Math.max(sheet.getMaxRows() - 1, 1), 1)
+            .setNumberFormat('@');
+        }
+      }
+    }
   }
 
   return sheet;
@@ -823,7 +847,7 @@ function writeSettingsMap_(sheet, map) {
  * Row Normalization & Utility Helpers
  * ========================================================================== */
 
-function buildEntryObj_(raw, id, createdAt, updatedAt) {
+function buildEntryObj_(raw, id, createdAt, updatedAt, syncedAt) {
   return {
     id: id,
     date: normalizeDate_(raw.date),
@@ -836,6 +860,7 @@ function buildEntryObj_(raw, id, createdAt, updatedAt) {
     createdAt: createdAt,
     updatedAt: updatedAt,
     deleted: toBoolean_(raw.deleted),
+    syncedAt: syncedAt || '',
   };
 }
 
@@ -852,6 +877,7 @@ function normalizeEntryRow_(row) {
     createdAt: normalizeIso_(row.createdAt),
     updatedAt: normalizeIso_(row.updatedAt),
     deleted: toBoolean_(row.deleted),
+    syncedAt: normalizeIso_(row.syncedAt),
   };
 }
 

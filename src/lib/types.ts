@@ -13,6 +13,7 @@ export interface Entry {
   createdAt: string; // ISO datetime
   updatedAt: string; // ISO datetime
   deleted: boolean;
+  syncedAt?: string; // Server-stamped ISO datetime (used for sync cursor only)
 }
 
 /** Matches the `Categories` sheet columns 1:1. */

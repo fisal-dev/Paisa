@@ -6,6 +6,8 @@ export const SYNC_INTERVAL_MS = 60_000; // 60 s while visible
 export const SAVE_SYNC_DEBOUNCE_MS = 1_000; // 1 s after any save
 const BACKOFF_BASE_MS = 2_000;
 const BACKOFF_MAX_MS = 5 * 60 * 1000;
+const PULL_OVERLAP_MS = 5 * 60 * 1000; // 5-minute overlap window to close server read/write races
+const SYNC_SCHEMA_VERSION = 2;
 
 export interface SyncEngineSnapshot {
   isSyncing: boolean;
@@ -164,9 +166,24 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       await db.outbox.bulkDelete(sentSeqs);
     }
 
-    // 2. Pull server updates since lastServerTime
-    const lastServerMeta = await db.meta.get('lastServerTime');
-    const since = lastServerMeta?.value?.trim() || undefined;
+    // 2. One-time full resync migration when syncSchemaVersion < 2
+    const schemaMeta = await db.meta.get('syncSchemaVersion');
+    const currentSchema = Number(schemaMeta?.value ?? '0');
+    const needsSchemaResync = !Number.isFinite(currentSchema) || currentSchema < SYNC_SCHEMA_VERSION;
+    if (needsSchemaResync) {
+      await db.meta.delete('lastServerTime');
+    }
+
+    // Pull server updates with a 5-minute overlap window (idempotent LWW merge)
+    const lastServerMeta = needsSchemaResync ? undefined : await db.meta.get('lastServerTime');
+    const rawLastServerTime = lastServerMeta?.value?.trim() || '';
+    let since: string | undefined;
+    if (rawLastServerTime) {
+      const parsedMs = Date.parse(rawLastServerTime);
+      since = Number.isFinite(parsedMs)
+        ? new Date(Math.max(0, parsedMs - PULL_OVERLAP_MS)).toISOString()
+        : rawLastServerTime;
+    }
     const pullRes = await post('pull', since ? { since } : {});
 
     // 3. Merge pulled records atomically, keeping newer updatedAt for entries
@@ -175,6 +192,11 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       [db.entries, db.categories, db.recurring, db.outbox, db.meta],
       async () => {
         const remainingOutbox = await db.outbox.toArray();
+        const pendingEntryIds = new Set(
+          remainingOutbox
+            .filter((r) => r.table === 'entries')
+            .map((r) => r.rowId)
+        );
         const pendingCategoryNames = new Set(
           remainingOutbox
             .filter((r) => r.table === 'categories')
@@ -195,6 +217,14 @@ async function runSyncOnce(): Promise<SyncRunResult> {
             const incoming = incomingEntries[i];
             if (!incoming) continue;
             const existing = existingList[i];
+
+            if (
+              pendingEntryIds.has(incoming.id) &&
+              existing?.updatedAt &&
+              (!incoming.updatedAt || compareIso(incoming.updatedAt, existing.updatedAt) <= 0)
+            ) {
+              continue;
+            }
 
             if (
               !existing ||
@@ -225,10 +255,14 @@ async function runSyncOnce(): Promise<SyncRunResult> {
           await db.recurring.bulkPut(incomingRecurring);
         }
 
-        await db.meta.bulkPut([
+        const metaUpdates = [
           { key: 'lastServerTime', value: pullRes.serverTime },
           { key: 'lastSyncedAt', value: new Date().toISOString() },
-        ]);
+        ];
+        if (needsSchemaResync) {
+          metaUpdates.push({ key: 'syncSchemaVersion', value: String(SYNC_SCHEMA_VERSION) });
+        }
+        await db.meta.bulkPut(metaUpdates);
       }
     );
 

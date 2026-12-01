@@ -2,6 +2,7 @@ import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors'
 import {
   formatMonthYear,
   getMonthName,
+  getMonthShortName,
   getMonthsInYear,
   IST_TIMEZONE,
 } from '@/lib/dates';
@@ -46,6 +47,7 @@ export interface ExportYearRow {
 export interface ExportDataset {
   period: ExportPeriod;
   periodLabel: string; // e.g. 'December 2026', '2026', 'All Years'
+  documentTitle: string; // e.g. 'Paisa Statement · December 2026', 'Paisa Report · 2026'
   pdfSubtitle: string; // e.g. 'December 2026 Statement', '2026 Annual Report', 'All-time Report'
   generatedLongIST: string; // e.g. 'Generated on 1 Dec 2026, 8:54 PM IST'
   generatedShortIST: string; // e.g. 'Generated 1 Dec 2026'
@@ -74,16 +76,51 @@ export function getExportPdfSubtitle(period: ExportPeriod): string {
   return 'All-time Report';
 }
 
-export function getExportFilename(period: ExportPeriod, ext: 'xlsx' | 'pdf'): string {
+export function getExportDocumentTitle(period: ExportPeriod): string {
+  if (period.kind === 'month') return `Paisa Statement · ${formatMonthYear(period.monthKey)}`;
+  if (period.kind === 'year') return `Paisa Report · ${period.year}`;
+  return 'Paisa Report · All Years';
+}
+
+export function getExportFilename(
+  period: ExportPeriod,
+  ext: 'xlsx' | 'pdf',
+  entries?: readonly Entry[]
+): string {
   if (period.kind === 'month') {
     const [yearStr = ''] = period.monthKey.split('-');
     const monthName = getMonthName(period.monthKey);
-    return `Paisa_${monthName}_${yearStr}.${ext}`;
+    return `Paisa_Statement_${monthName}_${yearStr}.${ext}`;
   }
   if (period.kind === 'year') {
-    return `Paisa_${period.year}.${ext}`;
+    return `Paisa_Report_${period.year}.${ext}`;
   }
-  return `Paisa_All_Years.${ext}`;
+
+  // All years: derive range from first to last month with non-deleted entries
+  let minMonth = '';
+  let maxMonth = '';
+  if (entries) {
+    for (const e of entries) {
+      if (e.deleted || !e.date || e.date.length < 7) continue;
+      const mk = e.date.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      if (!minMonth || mk < minMonth) minMonth = mk;
+      if (!maxMonth || mk > maxMonth) maxMonth = mk;
+    }
+  }
+
+  if (!minMonth || !maxMonth) {
+    return `Paisa_Report_All_Years.${ext}`;
+  }
+
+  const formatShortMonthYear = (mk: string) =>
+    `${getMonthShortName(mk)}_${mk.slice(0, 4)}`;
+
+  if (minMonth === maxMonth) {
+    return `Paisa_Report_${formatShortMonthYear(minMonth)}.${ext}`;
+  }
+
+  return `Paisa_Report_${formatShortMonthYear(minMonth)}_to_${formatShortMonthYear(maxMonth)}.${ext}`;
 }
 
 const istLongDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
@@ -246,7 +283,8 @@ export async function loadExportDataset(period: ExportPeriod): Promise<ExportDat
   const incomeCategories = buildCatRows(incCatMap, 'income', income);
   const top5Categories = expenseCategories.slice(0, 5);
 
-  // Monthly breakdown (for year export)
+  // Monthly breakdown (for year export): trim to [firstMonthWithData .. lastMonthWithData],
+  // keeping any 0-activity months in the middle.
   const monthlyRows: ExportMonthlyRow[] = [];
   if (period.kind === 'year') {
     const months = getMonthsInYear(period.year);
@@ -259,10 +297,10 @@ export async function loadExportDataset(period: ExportPeriod): Promise<ExportDat
       if (e.type === 'income') b.income += Math.round(Math.abs(e.amount));
       else b.spent += Math.round(Math.abs(e.amount));
     }
-    for (const mKey of months) {
+    const all12: ExportMonthlyRow[] = months.map((mKey) => {
       const b = byMonth.get(mKey) ?? { income: 0, spent: 0, count: 0 };
       const mSaved = b.income - b.spent;
-      monthlyRows.push({
+      return {
         monthKey: mKey,
         monthName: getMonthName(mKey),
         income: b.income,
@@ -270,7 +308,18 @@ export async function loadExportDataset(period: ExportPeriod): Promise<ExportDat
         saved: mSaved,
         savingsRate: b.income > 0 ? mSaved / b.income : null,
         hasData: b.count > 0,
-      });
+      };
+    });
+    const firstIdx = all12.findIndex((r) => r.hasData);
+    let lastIdx = -1;
+    for (let i = all12.length - 1; i >= 0; i--) {
+      if (all12[i]?.hasData) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (firstIdx !== -1 && lastIdx >= firstIdx) {
+      monthlyRows.push(...all12.slice(firstIdx, lastIdx + 1));
     }
   }
 
@@ -303,6 +352,7 @@ export async function loadExportDataset(period: ExportPeriod): Promise<ExportDat
   return {
     period,
     periodLabel: getExportPeriodLabel(period),
+    documentTitle: getExportDocumentTitle(period),
     pdfSubtitle: getExportPdfSubtitle(period),
     generatedLongIST: formatGeneratedLongIST(now),
     generatedShortIST: formatGeneratedShortIST(now),

@@ -63,10 +63,12 @@ function AppShell() {
         className="relative mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-app sm:border-x sm:border-border-subtle"
         style={{ boxShadow: 'var(--shadow-shell)' }}
       >
-        {/* Top Bar with safe-area top/horizontal padding */}
+        {/* Solid Opaque Top Header with safe-area padding */}
         <header
-          className="paisa-glass sticky top-0 z-30 border-b border-border-subtle"
+          data-testid="app-top-header"
+          className="sticky top-0 z-30 border-b border-border-subtle bg-surface"
           style={{
+            boxShadow: 'var(--shadow-header)',
             paddingTop: 'var(--safe-top)',
             paddingLeft: 'var(--safe-left)',
             paddingRight: 'var(--safe-right)',
@@ -127,11 +129,15 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Fixed Bottom Tab Bar with sliding active pill */}
+        {/* Solid Opaque Fixed Bottom Tab Bar with sliding active pill */}
         <nav
+          data-testid="app-bottom-tabbar"
           aria-label="Primary navigation"
-          className="paisa-glass fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[480px] border-t border-border-subtle sm:border-x"
-          style={{ paddingBottom: 'var(--safe-bottom)' }}
+          className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[480px] border-t border-border-subtle bg-surface sm:border-x"
+          style={{
+            boxShadow: 'var(--shadow-tabbar)',
+            paddingBottom: 'var(--safe-bottom)',
+          }}
         >
           <div className="relative grid h-16 grid-cols-3 items-center px-2">
             {/* Sliding active pill indicator (220ms ease-out) */}

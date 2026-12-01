@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Archive,
@@ -8,12 +8,23 @@ import {
   Plus,
 } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
-import {
-  getCategoryColorStyle,
-} from '@/lib/categoryColors';
+import { getCategoryColorStyle } from '@/lib/categoryColors';
 import { db, reorderCategoriesLocal, saveCategoryLocal } from '@/lib/db';
 import type { Category, EntryType } from '@/lib/types';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
+
+const DRAG_ACTIVATION_PX = 6;
+
+interface DragSession {
+  pointerId: number;
+  catName: string;
+  startY: number;
+  activated: boolean;
+  draftOrder: Category[];
+  selectedType: EntryType;
+  incomeCount: number;
+  handleEl: HTMLButtonElement | null;
+}
 
 export function CategoriesSection() {
   const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
@@ -21,11 +32,12 @@ export function CategoriesSection() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
 
-  // Drag-to-reorder state
+  // Drag-to-reorder UI state (mirrors ref-backed session for rendering)
   const [draggingName, setDraggingName] = useState<string | null>(null);
   const [draftOrder, setDraftOrder] = useState<Category[] | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const activePointerIdRef = useRef<number | null>(null);
+  const sessionRef = useRef<DragSession | null>(null);
+  const detachListenersRef = useRef<(() => void) | null>(null);
 
   const { activeList, archivedList, counts, nextOrder } = useMemo(() => {
     const byType = allCategories.filter((c) => c.type === selectedType);
@@ -51,76 +63,37 @@ export function CategoriesSection() {
   const displayedActive = draftOrder ?? activeList;
   const allNames = useMemo(() => allCategories.map((c) => c.name), [allCategories]);
 
-  const handleDragStart = (event: PointerEvent<HTMLButtonElement>, catName: string) => {
-    if (event.button !== 0 && event.pointerType === 'mouse') return;
-    event.preventDefault();
-    activePointerIdRef.current = event.pointerId;
-    setDraggingName(catName);
-    setDraftOrder(activeList);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore synthetic capture failures
+  const finishDrag = useCallback((commit: boolean) => {
+    const session = sessionRef.current;
+    if (!session) return;
+    sessionRef.current = null;
+
+    if (detachListenersRef.current) {
+      detachListenersRef.current();
+      detachListenersRef.current = null;
     }
-  };
 
-  const handleDragMove = (event: PointerEvent<HTMLButtonElement>) => {
-    if (activePointerIdRef.current !== event.pointerId || !draggingName) return;
-    const container = listRef.current;
-    if (!container) return;
-
-    const rows = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-cat-row]')
-    );
-    if (rows.length < 2) return;
-
-    const pointerY = event.clientY;
-    let targetIndex = rows.length - 1;
-    for (let i = 0; i < rows.length; i++) {
-      const rowEl = rows[i];
-      if (!rowEl) continue;
-      const rect = rowEl.getBoundingClientRect();
-      if (pointerY < rect.top + rect.height / 2) {
-        targetIndex = i;
-        break;
+    if (session.handleEl) {
+      try {
+        if (session.handleEl.hasPointerCapture(session.pointerId)) {
+          session.handleEl.releasePointerCapture(session.pointerId);
+        }
+      } catch {
+        // Ignore release errors when element moved or detached
       }
     }
 
-    setDraftOrder((prev) => {
-      if (!prev) return prev;
-      const fromIndex = prev.findIndex((c) => c.name === draggingName);
-      if (fromIndex === -1 || fromIndex === targetIndex) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      if (!moved) return prev;
-      next.splice(targetIndex, 0, moved);
-      return next;
-    });
-  };
-
-  const handleDragEnd = async (event: PointerEvent<HTMLButtonElement>) => {
-    if (activePointerIdRef.current !== event.pointerId) return;
-    activePointerIdRef.current = null;
-
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-
-    const finalOrder = draftOrder;
     setDraggingName(null);
     setDraftOrder(null);
 
-    if (!finalOrder || finalOrder.length < 2) return;
+    if (!commit || !session.activated || session.draftOrder.length < 2) {
+      return;
+    }
 
-    // Assign clean sequential order numbers based on existing sorted slots (or 1..N)
-    const baseOffset = selectedType === 'income' ? 1 : counts.income + 1;
+    const baseOffset = session.selectedType === 'income' ? 1 : session.incomeCount + 1;
     const updated: Category[] = [];
-    for (let i = 0; i < finalOrder.length; i++) {
-      const cat = finalOrder[i];
+    for (let i = 0; i < session.draftOrder.length; i++) {
+      const cat = session.draftOrder[i];
       if (!cat) continue;
       const newOrder = baseOffset + i;
       if (cat.order !== newOrder) {
@@ -129,7 +102,143 @@ export function CategoriesSection() {
     }
 
     if (updated.length > 0) {
-      await reorderCategoriesLocal(updated);
+      void reorderCategoriesLocal(updated);
+    }
+  }, []);
+
+  // Cancel any in-flight drag on unmount
+  useEffect(() => {
+    return () => {
+      finishDrag(false);
+    };
+  }, [finishDrag]);
+
+  const handleSelectType = (nextType: EntryType) => {
+    if (sessionRef.current) {
+      finishDrag(false);
+    }
+    setSelectedType(nextType);
+  };
+
+  const handleDragStart = (event: PointerEvent<HTMLButtonElement>, catName: string) => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    if (sessionRef.current) {
+      finishDrag(false);
+    }
+    event.preventDefault();
+
+    const handleEl = event.currentTarget;
+    const pointerId = event.pointerId;
+    const session: DragSession = {
+      pointerId,
+      catName,
+      startY: event.clientY,
+      activated: false,
+      draftOrder: [...activeList],
+      selectedType,
+      incomeCount: counts.income,
+      handleEl,
+    };
+    sessionRef.current = session;
+
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic capture failures
+    }
+
+    const onWindowPointerMove = (e: globalThis.PointerEvent) => {
+      const cur = sessionRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+
+      if (!cur.activated) {
+        if (Math.abs(e.clientY - cur.startY) < DRAG_ACTIVATION_PX) {
+          return;
+        }
+        cur.activated = true;
+        setDraggingName(cur.catName);
+        setDraftOrder(cur.draftOrder);
+      }
+
+      const container = listRef.current;
+      if (!container) return;
+
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-cat-row]'));
+      if (rows.length < 2) return;
+
+      const pointerY = e.clientY;
+      let targetIndex = rows.length - 1;
+      for (let i = 0; i < rows.length; i++) {
+        const rowEl = rows[i];
+        if (!rowEl) continue;
+        const rect = rowEl.getBoundingClientRect();
+        if (pointerY < rect.top + rect.height / 2) {
+          targetIndex = i;
+          break;
+        }
+      }
+
+      const fromIndex = cur.draftOrder.findIndex((c) => c.name === cur.catName);
+      if (fromIndex === -1 || fromIndex === targetIndex) return;
+
+      const next = [...cur.draftOrder];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return;
+      next.splice(targetIndex, 0, moved);
+      cur.draftOrder = next;
+      setDraftOrder(next);
+    };
+
+    const onWindowPointerUp = (e: globalThis.PointerEvent) => {
+      if (sessionRef.current?.pointerId !== e.pointerId) return;
+      finishDrag(true);
+    };
+
+    const onWindowPointerCancel = (e: globalThis.PointerEvent) => {
+      if (sessionRef.current?.pointerId !== e.pointerId) return;
+      finishDrag(false);
+    };
+
+    const onWindowBlur = () => {
+      finishDrag(false);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        finishDrag(false);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        finishDrag(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('keydown', onKeyDown);
+
+    detachListenersRef.current = () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  };
+
+  const handleLostPointerCapture = (event: PointerEvent<HTMLButtonElement>) => {
+    const cur = sessionRef.current;
+    if (!cur || cur.pointerId !== event.pointerId) return;
+    // If pointer is no longer down when capture drops (e.g. Android dropped capture at release),
+    // finish cleanly. Otherwise keep window listeners active until pointerup.
+    if (event.buttons === 0) {
+      finishDrag(true);
     }
   };
 
@@ -174,7 +283,7 @@ export function CategoriesSection() {
           type="button"
           role="tab"
           aria-selected={selectedType === 'expense'}
-          onClick={() => setSelectedType('expense')}
+          onClick={() => handleSelectType('expense')}
           className={cn(
             'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer tabular-money whitespace-nowrap',
             selectedType === 'expense' ? 'text-ink-primary' : 'text-ink-muted'
@@ -186,7 +295,7 @@ export function CategoriesSection() {
           type="button"
           role="tab"
           aria-selected={selectedType === 'income'}
-          onClick={() => setSelectedType('income')}
+          onClick={() => handleSelectType('income')}
           className={cn(
             'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer tabular-money whitespace-nowrap',
             selectedType === 'income' ? 'text-ink-primary' : 'text-ink-muted'
@@ -215,6 +324,7 @@ export function CategoriesSection() {
                 <div
                   key={cat.name}
                   data-cat-row={cat.name}
+                  data-dragging={isDragging ? 'true' : undefined}
                   className={cn(
                     'flex items-center gap-1.5 px-1.5 py-1.5 min-[360px]:gap-2 min-[360px]:px-2.5',
                     isDragging ? 'bg-brand-soft/60 ring-1 ring-inset ring-brand' : 'bg-surface'
@@ -224,11 +334,9 @@ export function CategoriesSection() {
                     type="button"
                     aria-label={`Reorder ${cat.name}`}
                     onPointerDown={(e) => handleDragStart(e, cat.name)}
-                    onPointerMove={handleDragMove}
-                    onPointerUp={(e) => void handleDragEnd(e)}
-                    onPointerCancel={(e) => void handleDragEnd(e)}
+                    onLostPointerCapture={handleLostPointerCapture}
                     style={{ touchAction: 'none' }}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted cursor-grab active:cursor-grabbing"
                   >
                     <GripVertical className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -256,7 +364,7 @@ export function CategoriesSection() {
                         setModalOpen(true);
                       }}
                       aria-label={`Edit ${cat.name}`}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted cursor-pointer"
                     >
                       <Pencil className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -264,7 +372,7 @@ export function CategoriesSection() {
                       type="button"
                       onClick={() => void handleToggleArchive(cat)}
                       aria-label={`Archive ${cat.name}`}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-expense cursor-pointer"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-expense cursor-pointer"
                     >
                       <Archive className="h-4 w-4" aria-hidden="true" />
                     </button>

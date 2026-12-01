@@ -748,7 +748,7 @@ export async function generateExcelBlob(
   const ExcelJS = excelMod.default ?? excelMod;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Paisa';
-  wb.title = ds.periodLabel;
+  wb.title = ds.documentTitle;
   wb.created = new Date();
 
   buildSummarySheet(wb, ds);
@@ -764,7 +764,7 @@ export async function generateExcelBlob(
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  const filename = getExportFilename(period, 'xlsx');
+  const filename = getExportFilename(period, 'xlsx', ds.entries);
   return { blob, filename };
 }
 

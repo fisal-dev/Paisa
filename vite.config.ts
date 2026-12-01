@@ -146,6 +146,9 @@ export default defineConfig(({ mode }) => {
           ]
         : []),
     ],
+    optimizeDeps: {
+      include: ['exceljs', 'jspdf', 'jspdf-autotable'],
+    },
     server: {
       port: 8080,
       strictPort: true,
