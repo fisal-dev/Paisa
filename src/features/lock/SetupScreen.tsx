@@ -10,7 +10,7 @@ import {
   Loader2,
   ShieldCheck,
 } from 'lucide-react';
-import { Button, Card } from '@/components/ui';
+import { BrandMark, Button, Card } from '@/components/ui';
 import { SyncBadge } from '@/features/sync/SyncBadge';
 import { sync } from '@/features/sync/syncEngine';
 import { api, ApiError, type ApiCredentials } from '@/lib/api';
@@ -203,15 +203,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
 
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <div
-            className="flex h-14 w-14 items-center justify-center rounded-2xl text-2xl font-extrabold text-white shadow-md"
-            style={{
-              background: 'linear-gradient(145deg, #27457B 0%, #1F3864 60%, #132444 100%)',
-            }}
-            aria-hidden="true"
-          >
-            ₹
-          </div>
+          <BrandMark size={56} className="rounded-2xl shadow-md" />
           <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-ink-primary">
             Set up Paisa
           </h1>

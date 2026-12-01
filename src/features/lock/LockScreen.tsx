@@ -1,10 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Fingerprint, Lock, RotateCcw, WifiOff } from 'lucide-react';
-import { Button, cn } from '@/components/ui';
+import { BrandMark, Button, cn } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import type { UnlockOptions } from './LockContext';
 import { PinPad } from './PinPad';
-import { isLegacyV0Device } from './storage';
 
 const ResetDeviceModal = lazy(() => import('./ResetDeviceModal'));
 const WARM_DEBOUNCE_MS = 60_000;
@@ -61,11 +60,10 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const legacyV0 = isLegacyV0Device();
 
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricEnabled, setBiometricEnabled] = useState(
-    () => !legacyV0 && hasStoredBiometricV2()
+    () => hasStoredBiometricV2()
   );
   const [biometricWaiting, setBiometricWaiting] = useState(false);
   const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
@@ -144,7 +142,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
   }, [exiting, deviceLocked, biometricWaiting, checking, onUnlock]);
 
   useEffect(() => {
-    if (exiting || !biometricEnabled || legacyV0) return;
+    if (exiting || !biometricEnabled) return;
     let active = true;
 
     void import('./biometric').then(async ({ isAndroidBrowser, isPlatformBiometricAvailable }) => {
@@ -160,7 +158,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
     return () => {
       active = false;
     };
-  }, [exiting, biometricEnabled, legacyV0, deviceLocked, handleBiometricUnlock]);
+  }, [exiting, biometricEnabled, deviceLocked, handleBiometricUnlock]);
 
   const shakePin = (message: string) => {
     setError(message);
@@ -185,19 +183,11 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
     try {
       const {
         CorruptLocalStateError,
-        migrateLegacyDevice,
         OfflineAuthError,
         unlockWithPin,
       } = await import('./authFlow');
 
       try {
-        if (legacyV0) {
-          await migrateLegacyDevice(enteredPin);
-          setPin('');
-          onUnlock({ migrated: true, viaPin: true });
-          return;
-        }
-
         await unlockWithPin(enteredPin);
         setPin('');
         onUnlock({ viaPin: true });
@@ -252,11 +242,9 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
     }
   };
 
-  const showBiometricButton = !legacyV0 && biometricEnabled && biometricAvailable && !deviceLocked;
+  const showBiometricButton = biometricEnabled && biometricAvailable && !deviceLocked;
   const offlineMessage = !online
-    ? legacyV0
-      ? 'Connect to the internet to finish the security upgrade.'
-      : 'Connect to the internet to unlock with PIN'
+    ? 'Connect to the internet to unlock with PIN'
     : null;
 
   const pinPadDisabled = !online || deviceLocked || inCooldown || checking || exiting;
@@ -277,33 +265,23 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
         }}
       >
         {/* Top Emblem */}
-        <div className="flex flex-col items-center text-center">
-          <div
-            className="flex h-14 w-14 items-center justify-center rounded-2xl text-2xl font-extrabold text-white shadow-md"
-            style={{
-              background: 'linear-gradient(145deg, #27457B 0%, #1F3864 60%, #132444 100%)',
-            }}
-            aria-hidden="true"
-          >
-            ₹
-          </div>
+        <div className="mt-auto flex flex-col items-center text-center">
+          <BrandMark size={56} className="rounded-2xl shadow-md" />
           <h1 className="mt-4 text-xl font-extrabold tracking-tight text-ink-primary">
-            {legacyV0 ? 'Security upgrade' : 'Paisa is locked'}
+            Paisa is locked
           </h1>
           <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
               {deviceLocked
                 ? 'Device locked — reset required'
-                : legacyV0
-                  ? 'Enter your PIN to encrypt local storage'
-                  : 'Enter your 4-digit PIN to unlock'}
+                : 'Enter your 4-digit PIN to unlock'}
             </span>
           </p>
         </div>
 
         {/* Center Offline Banner + Biometric Button + PIN Pad */}
-        <div className="my-5 flex flex-1 flex-col items-center justify-center">
+        <div className="my-6 flex flex-col items-center justify-center">
           {offlineMessage ? (
             <div
               data-testid="lock-offline-banner"
@@ -355,9 +333,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
               checking
                 ? slowUnlock
                   ? 'Still unlocking — slow connection'
-                  : legacyV0
-                    ? 'Encrypting device storage…'
-                    : 'Unlocking…'
+                  : 'Unlocking…'
                 : inCooldown
                   ? `Wait ${retrySeconds}s…`
                   : null
@@ -379,7 +355,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
         </div>
 
         {/* Footer Reset Link */}
-        <div className="flex flex-col items-center gap-1 text-center">
+        <div className="mb-auto mt-8 flex flex-col items-center gap-1 text-center">
           <button
             type="button"
             data-testid="forgot-pin-reset-btn"

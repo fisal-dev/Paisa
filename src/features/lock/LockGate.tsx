@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { BrandMark } from '@/components/ui';
 import { isStoreUnlocked } from '@/lib/db';
 import { prefersReducedMotion } from '@/lib/motion';
 import { useLock, type UnlockOptions } from './LockContext';
@@ -28,9 +29,7 @@ function PrivacyCover() {
         background: 'linear-gradient(145deg, #27457B 0%, #1F3864 60%, #132444 100%)',
       }}
     >
-      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/12 text-3xl font-extrabold shadow-lg">
-        ₹
-      </div>
+      <BrandMark size={64} className="rounded-2xl shadow-lg" />
       <p className="mt-4 text-lg font-extrabold tracking-tight">Paisa</p>
     </div>
   );

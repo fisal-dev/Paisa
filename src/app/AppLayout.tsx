@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { AlertTriangle, BarChart3, Home, Plus, Settings } from 'lucide-react';
-import { cn } from '@/components/ui';
+import { BrandMark, cn } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { UndoToast } from '@/features/quickAdd/UndoToast';
@@ -59,18 +59,10 @@ function AnimatedOutlet({ tabIndex }: { tabIndex: number }) {
 }
 
 function AppShell() {
-  const { open, openQuickAdd, showToast } = useQuickAdd();
-  const { weakKey, justMigrated, clearJustMigrated } = useLock();
+  const { open, openQuickAdd } = useQuickAdd();
+  const { weakKey } = useLock();
   const location = useLocation();
   const [sheetLoaded, setSheetLoaded] = useState(false);
-
-  // Show one-time migration toast after v0 -> v1 encryption upgrade completes
-  useEffect(() => {
-    if (justMigrated) {
-      showToast('Paisa is now encrypted on this device.');
-      clearJustMigrated();
-    }
-  }, [justMigrated, showToast, clearJustMigrated]);
 
   // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible
   if (open && !sheetLoaded) {
@@ -107,13 +99,7 @@ function AppShell() {
         >
           <div className="flex min-h-[56px] items-center justify-between gap-2 px-3 min-[360px]:px-4">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-sm"
-                style={{ backgroundColor: 'var(--brand-navy)' }}
-                aria-hidden="true"
-              >
-                ₹
-              </span>
+              <BrandMark size={32} className="rounded-xl shadow-sm" />
               <span className="truncate text-base font-extrabold tracking-tight text-ink-primary">
                 Paisa
               </span>

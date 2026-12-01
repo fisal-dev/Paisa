@@ -20,7 +20,6 @@ import type {
 } from './types';
 
 export const ENCRYPTED_DB_NAME = 'paisa_enc';
-export const LEGACY_DB_NAME = 'paisa';
 export const API_KEY_META_KEY = 'apiKey';
 
 export class LockedError extends Error {
@@ -230,40 +229,12 @@ export function lockEncryptedStore(): void {
 }
 
 /**
- * Deletes any leftover legacy plaintext IndexedDB databases (`PaisaDB`, `paisa`)
- * once `paisa_enc` exists and the v1 device record is set. Never touches `paisa_enc`.
- */
-export async function cleanupLegacyDatabasesIfMigrated(): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
-  const record = getDeviceRecord();
-  if (!record || record.version !== 1) return;
-
-  try {
-    const encExists = await Dexie.exists(ENCRYPTED_DB_NAME);
-    if (!encExists) return;
-    for (const legacyName of ['PaisaDB', LEGACY_DB_NAME]) {
-      try {
-        indexedDB.deleteDatabase(legacyName);
-      } catch {
-        // Ignore deletion errors
-      }
-    }
-  } catch {
-    // Ignore errors
-  }
-}
-
-/**
- * Deletes both encrypted and legacy IndexedDB databases (used on Reset Device).
+ * Deletes the encrypted IndexedDB database (used on Reset Device).
  */
 export async function deleteAllLocalDatabases(): Promise<void> {
   lockEncryptedStore();
   encDb.close();
-  await Promise.all([
-    Dexie.delete(ENCRYPTED_DB_NAME).catch(() => undefined),
-    Dexie.delete(LEGACY_DB_NAME).catch(() => undefined),
-    Dexie.delete('PaisaDB').catch(() => undefined),
-  ]);
+  await Dexie.delete(ENCRYPTED_DB_NAME).catch(() => undefined);
 }
 
 /**
@@ -337,7 +308,6 @@ const EMPTY_RECURRING: RecurringRule[] = Object.freeze([]) as unknown as Recurri
 const entriesSnapshot = (): Entry[] => (activeKey ? entriesSnap : EMPTY_ENTRIES);
 const categoriesSnapshot = (): Category[] => (activeKey ? categoriesSnap : EMPTY_CATEGORIES);
 const recurringSnapshot = (): RecurringRule[] => (activeKey ? recurringSnap : EMPTY_RECURRING);
-const outboxCountSnapshot = (): number => (activeKey ? outboxSnap.length : 0);
 
 export function useEntries(): Entry[] {
   return useSyncExternalStore(subscribeStore, entriesSnapshot, entriesSnapshot);
@@ -351,14 +321,6 @@ export function useRecurring(): RecurringRule[] {
   return useSyncExternalStore(subscribeStore, recurringSnapshot, recurringSnapshot);
 }
 
-export function useOutboxCount(): number {
-  return useSyncExternalStore(subscribeStore, outboxCountSnapshot, outboxCountSnapshot);
-}
-
-export function useMetaValue(key: string): string | undefined {
-  const getSnapshot = () => (activeKey ? metaMap.get(key) : undefined);
-  return useSyncExternalStore(subscribeStore, getSnapshot, getSnapshot);
-}
 
 /* ============================================================================
  * ID Generators
@@ -381,17 +343,6 @@ export function createRecurringId(): string {
 /* ============================================================================
  * Encrypted Write Helpers (encrypt BEFORE transaction, update memory + Dexie)
  * ========================================================================== */
-
-export async function setMeta(key: string, value: string): Promise<void> {
-  const dk = assertUnlocked();
-  const [k, enc] = await Promise.all([
-    hmacRowKeyHex(dk.hmacKey, key),
-    encryptJson(dk.aesKey, { key, value } satisfies MetaRecord),
-  ]);
-  await encDb.meta.put({ k, ...enc });
-  metaMap.set(key, value);
-  emitStoreChange();
-}
 
 export async function storeEncryptedApiKey(
   dk: DataKeyBundle,
@@ -834,65 +785,3 @@ export async function applyPulledData(params: {
   emitStoreChange();
 }
 
-/**
- * Bulk-encrypts and writes a full v0 plaintext dataset into `paisa_enc` inside one
- * Dexie transaction (used by v0 -> v1 migration in §6).
- */
-export async function writeEncryptedMigrationSnapshot(
-  dk: DataKeyBundle,
-  snapshot: {
-    entries: readonly Entry[];
-    categories: readonly Category[];
-    recurring: readonly RecurringRule[];
-    outbox: readonly OutboxRow[];
-    meta: readonly MetaRecord[];
-  }
-): Promise<void> {
-  const [encEntries, encCats, encRules, encOutbox, encMeta] = await Promise.all([
-    Promise.all(
-      snapshot.entries.map(async (e) => ({
-        k: e.id,
-        ...(await encryptJson(dk.aesKey, e)),
-      }))
-    ),
-    Promise.all(
-      snapshot.categories.map(async (c) => ({
-        k: await hmacRowKeyHex(dk.hmacKey, c.name),
-        ...(await encryptJson(dk.aesKey, c)),
-      }))
-    ),
-    Promise.all(
-      snapshot.recurring.map(async (r) => ({
-        k: r.id,
-        ...(await encryptJson(dk.aesKey, r)),
-      }))
-    ),
-    Promise.all(snapshot.outbox.map((o) => encryptJson(dk.aesKey, o))),
-    Promise.all(
-      snapshot.meta.map(async (m) => ({
-        k: await hmacRowKeyHex(dk.hmacKey, m.key),
-        ...(await encryptJson(dk.aesKey, m)),
-      }))
-    ),
-  ]);
-
-  await encDb.open();
-  await encDb.transaction(
-    'rw',
-    [encDb.entries, encDb.categories, encDb.recurring, encDb.outbox, encDb.meta],
-    async () => {
-      await Promise.all([
-        encDb.entries.clear(),
-        encDb.categories.clear(),
-        encDb.recurring.clear(),
-        encDb.outbox.clear(),
-        encDb.meta.clear(),
-      ]);
-      if (encEntries.length > 0) await encDb.entries.bulkPut(encEntries);
-      if (encCats.length > 0) await encDb.categories.bulkPut(encCats);
-      if (encRules.length > 0) await encDb.recurring.bulkPut(encRules);
-      if (encOutbox.length > 0) await encDb.outbox.bulkAdd(encOutbox);
-      if (encMeta.length > 0) await encDb.meta.bulkPut(encMeta);
-    }
-  );
-}

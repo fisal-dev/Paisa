@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { BrandMark, Button } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
 import { LockedError, lockEncryptedStore } from '@/lib/db';
 
@@ -53,15 +53,7 @@ class AppErrorBoundaryInner extends Component<InnerProps, InnerState> {
             paddingBottom: 'calc(2rem + var(--safe-bottom))',
           }}
         >
-          <div
-            className="flex h-14 w-14 items-center justify-center rounded-2xl text-2xl font-extrabold text-white shadow-md"
-            style={{
-              background: 'linear-gradient(145deg, #27457B 0%, #1F3864 60%, #132444 100%)',
-            }}
-            aria-hidden="true"
-          >
-            ₹
-          </div>
+          <BrandMark size={56} className="rounded-2xl shadow-md" />
 
           <h1 className="mt-5 text-xl font-extrabold tracking-tight text-ink-primary">
             Something went wrong

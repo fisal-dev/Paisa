@@ -4,7 +4,11 @@ Personal, offline-first salary and expense tracker PWA (single user, Indian Rupe
 
 - **Frontend:** React 18, Vite, strict TypeScript, Tailwind CSS v4, Dexie (IndexedDB), `vite-plugin-pwa` (Workbox), lazy Recharts (`/year`), lazy ExcelJS + jsPDF exports (loaded on click and cached for offline use).
 - **Backend:** Google Apps Script Web App (`backend/Code.gs`) bound to a single private Google Sheet (`Paisa DB`).
-- **Security:** 32-character secret key stored only as a SHA-256 hash in `Settings!apiKeyHash` (never in `.env` or source code) + 4-digit salted SHA-256 device PIN with 5-minute background auto-lock.
+- **Security:**
+  - 32-character secret key stored only as a SHA-256 hash in `Settings!apiKeyHash` (never in `.env` or source code).
+  - All local data (entries, categories, recurring rules, outbox, settings) is AES-GCM encrypted in IndexedDB (`paisa_enc`). The data key is wrapped with a key derived from your 4-digit PIN (PBKDF2, 310k iterations) **plus** a server share held by Apps Script, so the PIN is checked online and stolen device data can't be brute-forced offline.
+  - 5 wrong PINs lock the device (server share deleted; reset needed). Optional fingerprint unlock via WebAuthn PRF.
+  - Auto-lock after 60 s in the background, privacy cover in the app switcher, strict CSP and security headers (`public/_headers`).
 
 ---
 
@@ -56,7 +60,7 @@ npm run preview
 1. Open your deployed Cloudflare Pages URL in **Chrome**.
 2. Tap the **⋮** menu (top right) -> **Install app** (or tap the install banner if shown) -> **Install**.
 3. Open **Paisa** from your home screen.
-4. On the **Setup** screen, paste your Apps Script Web App URL and 32-character secret key -> **Test & Continue** -> set your 4-digit PIN twice.
+4. On the **Setup** screen, paste your Apps Script Web App URL and 32-character secret key -> **Test & Continue** -> set your 4-digit PIN twice (needs internet: the device registers with Apps Script).
 
 ### iPhone (Safari)
 1. Open your deployed Cloudflare Pages URL in **Safari** (iOS requires Safari to install PWAs).
@@ -93,5 +97,5 @@ If your secret key is ever exposed or you want to rotate it:
 4. Select `_rotateKeyOnce` -> click **Run** (this overwrites `Settings!apiKeyHash` with the new SHA-256 hash; the old key stops working immediately).
 5. **Delete `_rotateKeyOnce`** and save `Code.gs`. No Apps Script redeployment is required because `doPost` reads `Settings!apiKeyHash` on every request.
 6. On each device running Paisa:
-   - Open **Settings -> Security -> Reset this device** and confirm (your Google Sheet data is untouched). *Note: the Reset dialog automatically checks Dexie and warns you if any unsynced changes remain, with a **Sync now** button.*
+   - Open **Settings -> Security -> Reset this device** and confirm (your Google Sheet data is untouched). *Note: the Reset dialog automatically checks local storage and warns you if any unsynced changes remain, with a **Sync now** button.*
    - On the **Setup** screen, enter your Web App URL, the **new** secret key, and your 4-digit PIN. Paisa will verify with `ping` and re-sync all entries automatically.

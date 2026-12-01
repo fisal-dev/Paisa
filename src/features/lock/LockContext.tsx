@@ -12,12 +12,10 @@ import { flushSync } from 'react-dom';
 import { isStoreUnlocked, lockEncryptedStore } from '@/lib/db';
 import { getDeviceRecord } from '@/lib/deviceRecord';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
-import { setUnlockedForResume } from './resumeAfterUpdate';
 
 export type LockStatus = 'setup' | 'locked' | 'unlocked';
 
 export interface UnlockOptions {
-  migrated?: boolean;
   viaPin?: boolean;
 }
 
@@ -25,9 +23,7 @@ export interface LockContextValue {
   status: LockStatus;
   privacyHidden: boolean;
   weakKey: boolean;
-  justMigrated: boolean;
   unlockedViaPin: boolean;
-  clearJustMigrated: () => void;
   unlock: (options?: UnlockOptions) => void;
   completeSetup: () => void;
   lockNow: () => void;
@@ -46,15 +42,10 @@ export function LockProvider({ children }: { children: ReactNode }) {
     typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
   );
   const [weakKey, setWeakKey] = useState<boolean>(() => Boolean(getDeviceRecord()?.weakKey));
-  const [justMigrated, setJustMigrated] = useState(false);
   const [unlockedViaPin, setUnlockedViaPin] = useState(false);
 
   const hiddenAtRef = useRef<number | null>(null);
   const bgLockTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    setUnlockedForResume(status === 'unlocked');
-  }, [status]);
 
   const performLock = useCallback(() => {
     if (bgLockTimerRef.current !== null) {
@@ -135,9 +126,6 @@ export function LockProvider({ children }: { children: ReactNode }) {
     hiddenAtRef.current = null;
     setWeakKey(Boolean(getDeviceRecord()?.weakKey));
     setUnlockedViaPin(Boolean(options?.viaPin));
-    if (options?.migrated) {
-      setJustMigrated(true);
-    }
     setStatus('unlocked');
   }, []);
 
@@ -159,15 +147,10 @@ export function LockProvider({ children }: { children: ReactNode }) {
     hiddenAtRef.current = null;
     flushSync(() => {
       setWeakKey(false);
-      setJustMigrated(false);
       setUnlockedViaPin(false);
       setStatus('setup');
     });
     await resetDeviceData();
-  }, []);
-
-  const clearJustMigrated = useCallback(() => {
-    setJustMigrated(false);
   }, []);
 
   const value = useMemo<LockContextValue>(
@@ -175,9 +158,7 @@ export function LockProvider({ children }: { children: ReactNode }) {
       status,
       privacyHidden,
       weakKey,
-      justMigrated,
       unlockedViaPin,
-      clearJustMigrated,
       unlock,
       completeSetup,
       lockNow,
@@ -187,9 +168,7 @@ export function LockProvider({ children }: { children: ReactNode }) {
       status,
       privacyHidden,
       weakKey,
-      justMigrated,
       unlockedViaPin,
-      clearJustMigrated,
       unlock,
       completeSetup,
       lockNow,

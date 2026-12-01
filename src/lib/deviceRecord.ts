@@ -5,7 +5,6 @@
  */
 
 export const DEVICE_RECORD_KEY = 'paisa.device';
-export const LEGACY_CONFIG_KEY = 'paisa.config';
 
 export interface DeviceRecordV1 {
   version: 1;
@@ -58,29 +57,6 @@ export function clearDeviceRecord(): void {
   localStorage.removeItem(DEVICE_RECORD_KEY);
 }
 
-export function getLegacyApiCredentials(): { apiUrl: string; apiKey: string } | null {
-  try {
-    const raw = localStorage.getItem(LEGACY_CONFIG_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const r = parsed as Record<string, unknown>;
-    const apiUrl = typeof r.apiUrl === 'string' ? r.apiUrl.trim() : '';
-    const apiKey = typeof r.apiKey === 'string' ? r.apiKey.trim() : '';
-    if (!apiUrl || !apiKey) return null;
-    return { apiUrl, apiKey };
-  } catch {
-    return null;
-  }
-}
-
-export function clearLegacyApiCredentials(): void {
-  localStorage.removeItem(LEGACY_CONFIG_KEY);
-}
-
 export function getKnownApiUrl(): string | null {
-  const v1 = getDeviceRecord();
-  if (v1?.apiUrl) return v1.apiUrl;
-  const legacy = getLegacyApiCredentials();
-  return legacy?.apiUrl ?? null;
+  return getDeviceRecord()?.apiUrl || null;
 }
