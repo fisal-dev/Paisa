@@ -1,0 +1,658 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Calendar,
+  Check,
+  Delete,
+  Sparkles,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Button, cn } from '@/components/ui';
+import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
+import { daysAgoIST, formatShortDate, todayIST, yesterdayIST } from '@/lib/dates';
+import {
+  db,
+  restoreEntryLocal,
+  saveEntryLocal,
+  softDeleteEntryLocal,
+} from '@/lib/db';
+import { formatINR } from '@/lib/money';
+import type { Category, EntryType } from '@/lib/types';
+import { useQuickAdd } from './QuickAddContext';
+
+const MAX_AMOUNT_DIGITS = 8; // Up to ₹9,99,99,999
+const MAX_SUGGESTIONS = 50;
+const KEYPAD_TOP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+
+export function QuickAddSheet() {
+  const { open, editingEntry, closeSheet, showToast } = useQuickAdd();
+  const isEditMode = editingEntry !== null;
+
+  const [type, setType] = useState<EntryType>('expense');
+  const [amountDigits, setAmountDigits] = useState('');
+  const [category, setCategory] = useState('');
+  const [item, setItem] = useState('');
+  const [date, setDate] = useState(() => todayIST());
+  const [note, setNote] = useState('');
+  const [showNote, setShowNote] = useState(false);
+  const [addedCount, setAddedCount] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+
+  const today = todayIST();
+  const yesterday = yesterdayIST();
+  const cutoff30Days = daysAgoIST(30);
+
+  // Initialize or reset form whenever sheet opens or switches between create/edit
+  useEffect(() => {
+    if (!open) return;
+
+    if (editingEntry) {
+      setType(editingEntry.type);
+      setAmountDigits(editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : '');
+      setCategory(editingEntry.category);
+      setItem(editingEntry.item);
+      setDate(editingEntry.date || todayIST());
+      setNote(editingEntry.note);
+      setShowNote(Boolean(editingEntry.note));
+      setAddedCount(0);
+    } else {
+      setType('expense');
+      setAmountDigits('');
+      setCategory('');
+      setItem('');
+      setDate(todayIST());
+      setNote('');
+      setShowNote(false);
+      setAddedCount(0);
+    }
+  }, [open, editingEntry]);
+
+  // Categories for chosen type, sorted by most used in the last 30 days
+  const sortedCategories = useLiveQuery(async (): Promise<Category[]> => {
+    const dbCats = await db.categories.where('type').equals(type).toArray();
+    const activeDbCats = dbCats.filter((c) => !c.archived);
+
+    let list: Category[] =
+      activeDbCats.length > 0
+        ? activeDbCats
+        : DEFAULT_CATEGORIES.filter((c) => c.type === type);
+
+    // If editing an entry whose category was archived or custom, keep it selectable
+    if (
+      editingEntry &&
+      editingEntry.type === type &&
+      editingEntry.category &&
+      !list.some((c) => c.name === editingEntry.category)
+    ) {
+      const archivedMatch = dbCats.find((c) => c.name === editingEntry.category);
+      list = [
+        archivedMatch ?? {
+          name: editingEntry.category,
+          type,
+          icon: '🏷️',
+          color: 'slate',
+          order: 999,
+          archived: false,
+        },
+        ...list,
+      ];
+    }
+
+    const recentEntries = await db.entries
+      .where('date')
+      .aboveOrEqual(cutoff30Days)
+      .toArray();
+
+    const usageCounts = new Map<string, number>();
+    for (const entry of recentEntries) {
+      if (entry.deleted || entry.type !== type) continue;
+      usageCounts.set(entry.category, (usageCounts.get(entry.category) ?? 0) + 1);
+    }
+
+    return [...list].sort((a, b) => {
+      const countDiff = (usageCounts.get(b.name) ?? 0) - (usageCounts.get(a.name) ?? 0);
+      if (countDiff !== 0) return countDiff;
+      if (a.order !== b.order) return a.order - b.order;
+      return a.name.localeCompare(b.name);
+    });
+  }, [type, cutoff30Days, editingEntry], [] as Category[]);
+
+  // 50 most recent distinct items for the selected category
+  const itemSuggestions = useLiveQuery(async (): Promise<string[]> => {
+    if (!category) return [];
+    const rows = await db.entries.where('category').equals(category).toArray();
+    rows.sort((a, b) =>
+      b.date !== a.date
+        ? b.date.localeCompare(a.date)
+        : b.createdAt.localeCompare(a.createdAt)
+    );
+
+    const seen = new Set<string>();
+    const distinct: string[] = [];
+    for (const row of rows) {
+      if (row.deleted) continue;
+      const trimmed = row.item.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      distinct.push(trimmed);
+      if (distinct.length >= MAX_SUGGESTIONS) break;
+    }
+    return distinct;
+  }, [category], [] as string[]);
+
+  const filteredSuggestions = useMemo(() => {
+    const q = item.trim().toLowerCase();
+    if (!q) return itemSuggestions;
+    return itemSuggestions.filter(
+      (s) => s.toLowerCase().includes(q) && s.toLowerCase() !== q
+    );
+  }, [item, itemSuggestions]);
+
+  const amount = amountDigits ? Number(amountDigits) : 0;
+  const canSave = amount > 0 && category.trim().length > 0 && !saving;
+
+  const appendKey = (key: string) => {
+    setAmountDigits((prev) => {
+      if (key === '00') {
+        if (prev.length === 0) return '';
+        if (prev.length >= MAX_AMOUNT_DIGITS) return prev;
+        if (prev.length === MAX_AMOUNT_DIGITS - 1) return `${prev}0`;
+        return `${prev}00`;
+      }
+      if (prev.length >= MAX_AMOUNT_DIGITS) return prev;
+      if (prev === '' && key === '0') return '';
+      return `${prev}${key}`;
+    });
+  };
+
+  const backspaceAmount = () => {
+    setAmountDigits((prev) => prev.slice(0, -1));
+  };
+
+  // Keyboard support for desktop convenience when not typing in Item/Note/Date
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSheet();
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        appendKey(event.key);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        backspaceAmount();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, closeSheet]);
+
+  if (!open) return null;
+
+  const handleTypeChange = (nextType: EntryType) => {
+    if (nextType === type) return;
+    setType(nextType);
+    setCategory('');
+  };
+
+  const handleOpenDatePicker = () => {
+    const input = dateInputRef.current;
+    if (!input) return;
+    if (typeof input.showPicker === 'function') {
+      try {
+        input.showPicker();
+        return;
+      } catch {
+        // Fallback to focus/click below
+      }
+    }
+    input.focus();
+    input.click();
+  };
+
+  const handleSave = async () => {
+    if (!canSave) return;
+    setSaving(true);
+
+    try {
+      if (editingEntry) {
+        const updated = await saveEntryLocal({
+          id: editingEntry.id,
+          date,
+          type,
+          category,
+          item,
+          amount,
+          note,
+          recurringId: editingEntry.recurringId,
+          createdAt: editingEntry.createdAt,
+          deleted: false,
+        });
+        closeSheet();
+        showToast(`Updated ${formatINR(updated.amount)} · ${updated.category}`);
+      } else {
+        const saved = await saveEntryLocal({
+          date,
+          type,
+          category,
+          item,
+          amount,
+          note,
+        });
+        // Reset amount + item + note, keep sheet open for "Add another"
+        setAmountDigits('');
+        setItem('');
+        setNote('');
+        setShowNote(false);
+        setAddedCount((c) => c + 1);
+
+        showToast(
+          `Saved ${formatINR(saved.amount)} · ${saved.category}`,
+          async () => {
+            await softDeleteEntryLocal(saved.id);
+          }
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!editingEntry || saving) return;
+    setSaving(true);
+    try {
+      const deleted = await softDeleteEntryLocal(editingEntry.id);
+      closeSheet();
+      if (deleted) {
+        showToast(
+          `Deleted ${formatINR(deleted.amount)} · ${deleted.category}`,
+          async () => {
+            await restoreEntryLocal(deleted.id);
+          }
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isToday = date === today;
+  const isYesterday = date === yesterday;
+  const isCustomDate = !isToday && !isYesterday;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-add-heading"
+      onClick={closeSheet}
+    >
+      <div
+        className="flex max-h-[94dvh] w-full max-w-[480px] flex-col rounded-t-3xl border-t border-border-subtle bg-surface shadow-2xl"
+        style={{ paddingBottom: 'calc(0.875rem + var(--safe-bottom))' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Drag Handle + Header Row */}
+        <div className="shrink-0 px-4 pt-2.5 pb-2">
+          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-strong" />
+
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="quick-add-heading" className="sr-only">
+              {isEditMode ? 'Edit entry' : addedCount > 0 ? 'Add another entry' : 'Quick Add'}
+            </h2>
+
+            {/* Expense / Income Segmented Toggle */}
+            <div
+              role="tablist"
+              aria-label="Entry type"
+              className="inline-flex rounded-xl border border-border-subtle bg-surface-muted p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={type === 'expense'}
+                onClick={() => handleTypeChange('expense')}
+                className={cn(
+                  'rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer',
+                  type === 'expense'
+                    ? 'bg-surface text-expense shadow-xs'
+                    : 'text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                Expense
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={type === 'income'}
+                onClick={() => handleTypeChange('income')}
+                className={cn(
+                  'rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer',
+                  type === 'income'
+                    ? 'bg-surface text-income shadow-xs'
+                    : 'text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                Income
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {!isEditMode && addedCount > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-income-soft px-2.5 py-1 text-[11px] font-bold text-income">
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  Add another
+                </span>
+              ) : isEditMode ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDelete()}
+                  disabled={saving}
+                  aria-label="Delete entry"
+                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-expense-soft px-2.5 text-xs font-bold text-expense transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              ) : null}
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={closeSheet}
+                aria-label="Close quick add"
+                className="h-9 w-9"
+              >
+                <X className="h-5 w-5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable Details Area */}
+        <div className="flex-1 overflow-y-auto px-4 pb-2">
+          {/* Large Amount Display (no system keyboard) */}
+          <div
+            aria-label="Amount"
+            aria-live="polite"
+            className="flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-app/75 py-3 px-4"
+          >
+            <p
+              data-testid="quick-add-amount"
+              className={cn(
+                'font-mono text-4xl font-extrabold tracking-tight tabular-money',
+                amount === 0
+                  ? 'text-ink-muted/60'
+                  : type === 'income'
+                    ? 'text-income'
+                    : 'text-ink-primary'
+              )}
+            >
+              {formatINR(amount)}
+            </p>
+          </div>
+
+          {/* Category Chips (sorted by most used in last 30 days) */}
+          <div className="mt-3">
+            <div
+              role="radiogroup"
+              aria-label="Category"
+              className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5"
+            >
+              {sortedCategories.map((cat) => {
+                const selected = category === cat.name;
+                const style = getCategoryColorStyle(cat.color);
+                return (
+                  <button
+                    key={cat.name}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setCategory(cat.name)}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-transform duration-100 active:scale-95 cursor-pointer',
+                      selected
+                        ? `${style.selectedBg} ${style.selectedBorder} ${style.selectedText} shadow-xs`
+                        : 'border-border-subtle bg-app text-ink-secondary hover:bg-surface-muted hover:text-ink-primary'
+                    )}
+                  >
+                    {cat.icon ? (
+                      <span className="text-sm leading-none" aria-hidden="true">
+                        {cat.icon}
+                      </span>
+                    ) : (
+                      <span
+                        className={cn('h-2 w-2 rounded-full', style.dot)}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="whitespace-nowrap">{cat.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Item Input + Note Toggle + Date Chips */}
+          <div className="mt-3 flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={item}
+                onChange={(e) => setItem(e.target.value)}
+                placeholder={category ? `What was the ${category} item?` : 'Item (optional)'}
+                aria-label="Item"
+                maxLength={80}
+                className="h-10 min-w-0 flex-1 rounded-xl border border-border-subtle bg-app px-3 text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNote((prev) => !prev)}
+                aria-label={showNote ? 'Hide note' : 'Add note'}
+                aria-pressed={showNote}
+                className={cn(
+                  'flex h-10 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer',
+                  showNote || note
+                    ? 'border-brand bg-brand-soft text-brand'
+                    : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Note</span>
+              </button>
+            </div>
+
+            {/* 50 most recent distinct item suggestions for selected category */}
+            {category && filteredSuggestions.length > 0 ? (
+              <div
+                aria-label="Recent item suggestions"
+                className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 py-0.5"
+              >
+                {filteredSuggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => setItem(suggestion)}
+                    className="shrink-0 rounded-full border border-border-subtle bg-surface-muted px-2.5 py-1 text-xs font-medium text-ink-secondary hover:border-brand hover:bg-brand-soft hover:text-brand cursor-pointer"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {/* Optional Note Field */}
+            {showNote ? (
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Note (optional, e.g. 6.94 Ltr)"
+                aria-label="Note"
+                maxLength={140}
+                className="h-9 w-full rounded-xl border border-border-subtle bg-app px-3 text-xs text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+              />
+            ) : null}
+
+            {/* Date Chips: Today / Yesterday / Pick */}
+            <div className="flex items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setDate(today)}
+                aria-pressed={isToday}
+                className={cn(
+                  'rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                  isToday
+                    ? 'border-brand bg-brand-soft text-brand'
+                    : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setDate(yesterday)}
+                aria-pressed={isYesterday}
+                className={cn(
+                  'rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                  isYesterday
+                    ? 'border-brand bg-brand-soft text-brand'
+                    : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                Yesterday
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={handleOpenDatePicker}
+                  aria-pressed={isCustomDate}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                    isCustomDate
+                      ? 'border-brand bg-brand-soft text-brand'
+                      : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
+                  )}
+                >
+                  <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isCustomDate ? formatShortDate(date) : 'Pick'}</span>
+                </button>
+                <input
+                  ref={dateInputRef}
+                  type="date"
+                  value={date}
+                  onChange={(e) => {
+                    if (e.target.value) setDate(e.target.value);
+                  }}
+                  aria-label="Pick entry date"
+                  className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+                  tabIndex={-1}
+                />
+              </div>
+
+              <span className="ml-auto font-mono text-[11px] font-medium text-ink-muted tabular-money">
+                {date}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Docked Custom Numeric Keypad (0-9, 00, backspace) + Save CTA */}
+        <div className="shrink-0 border-t border-border-subtle bg-surface px-4 pt-2.5">
+          <div className="grid grid-cols-3 gap-2">
+            {KEYPAD_TOP_DIGITS.map((digit) => (
+              <button
+                key={digit}
+                type="button"
+                onClick={() => appendKey(digit)}
+                aria-label={`Amount ${digit}`}
+                className="flex h-12 items-center justify-center rounded-xl border border-border-subtle bg-app font-mono text-xl font-bold text-ink-primary transition-transform duration-100 hover:bg-surface-muted active:scale-95 active:bg-brand-soft select-none cursor-pointer tabular-money"
+              >
+                {digit}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => appendKey('00')}
+              aria-label="Amount 00"
+              className="flex h-12 items-center justify-center rounded-xl border border-border-subtle bg-app font-mono text-lg font-bold text-ink-secondary transition-transform duration-100 hover:bg-surface-muted active:scale-95 active:bg-brand-soft select-none cursor-pointer tabular-money"
+            >
+              00
+            </button>
+
+            <button
+              type="button"
+              onClick={() => appendKey('0')}
+              aria-label="Amount 0"
+              className="flex h-12 items-center justify-center rounded-xl border border-border-subtle bg-app font-mono text-xl font-bold text-ink-primary transition-transform duration-100 hover:bg-surface-muted active:scale-95 active:bg-brand-soft select-none cursor-pointer tabular-money"
+            >
+              0
+            </button>
+
+            <button
+              type="button"
+              onClick={backspaceAmount}
+              disabled={amountDigits.length === 0}
+              aria-label="Backspace amount"
+              className="flex h-12 items-center justify-center rounded-xl border border-border-subtle bg-app text-ink-secondary transition-transform duration-100 hover:bg-surface-muted hover:text-ink-primary active:scale-95 disabled:opacity-35 disabled:pointer-events-none select-none cursor-pointer"
+            >
+              <Delete className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex gap-2">
+            {!isEditMode && addedCount > 0 ? (
+              <Button variant="secondary" size="lg" onClick={closeSheet} className="px-4">
+                Done
+              </Button>
+            ) : null}
+
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={!canSave}
+              onClick={() => void handleSave()}
+              className="flex-1"
+            >
+              <Check className="h-5 w-5" aria-hidden="true" />
+              <span>
+                {isEditMode
+                  ? 'Update'
+                  : addedCount > 0
+                    ? 'Save another'
+                    : 'Save'}
+              </span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

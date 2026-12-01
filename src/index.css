@@ -1,0 +1,203 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  color-scheme: light dark;
+
+  --bg-canvas: #eaf0f7;
+  --bg-app: #f7f9fc;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #eff3f8;
+  --bg-surface-hover: #e5ecf4;
+  --bg-glass: rgba(255, 255, 255, 0.86);
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --brand-navy: #1f3864;
+  --brand-navy-deep: #132444;
+  --brand-primary: #1f3864;
+  --brand-primary-hover: #16294a;
+  --brand-primary-soft: #e6eef9;
+  --brand-on-primary: #ffffff;
+
+  --income: #047857;
+  --income-soft: #ecfdf5;
+  --expense: #be123c;
+  --expense-soft: #fff1f2;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+  --shadow-fab: 0 10px 24px -4px rgba(31, 56, 100, 0.42), 0 4px 8px -2px rgba(15, 23, 42, 0.2);
+  --shadow-shell: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 20px 60px rgba(15, 23, 42, 0.08);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tabbar-height: 64px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #050912;
+    --bg-app: #0b1220;
+    --bg-surface: #131d31;
+    --bg-surface-muted: #1a2741;
+    --bg-surface-hover: #223354;
+    --bg-glass: rgba(19, 29, 49, 0.86);
+
+    --border-subtle: #1f2e4a;
+    --border-strong: #31466d;
+
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+
+    --brand-navy: #1f3864;
+    --brand-navy-deep: #11203c;
+    --brand-primary: #4f7cd6;
+    --brand-primary-hover: #6490e6;
+    --brand-primary-soft: #1a2d52;
+    --brand-on-primary: #ffffff;
+
+    --income: #34d399;
+    --income-soft: #092a22;
+    --expense: #fb7185;
+    --expense-soft: #31121d;
+    --warning: #fbbf24;
+    --warning-soft: #2e2208;
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 18px rgba(0, 0, 0, 0.24);
+    --shadow-fab: 0 12px 26px -4px rgba(0, 0, 0, 0.65), 0 4px 10px -2px rgba(79, 124, 214, 0.35);
+    --shadow-shell: 0 0 0 1px rgba(148, 163, 184, 0.08), 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-app: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-muted);
+  --color-surface-hover: var(--bg-surface-hover);
+
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+
+  --color-ink-primary: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-primary-hover);
+  --color-brand-soft: var(--brand-primary-soft);
+  --color-brand-on: var(--brand-on-primary);
+  --color-brand-navy: var(--brand-navy);
+  --color-brand-navy-deep: var(--brand-navy-deep);
+
+  --color-income: var(--income);
+  --color-income-soft: var(--income-soft);
+  --color-expense: var(--expense);
+  --color-expense-soft: var(--expense-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: clip;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-money {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.paisa-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.paisa-glass {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@keyframes paisa-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-10px);
+  }
+  36% {
+    transform: translateX(9px);
+  }
+  54% {
+    transform: translateX(-7px);
+  }
+  72% {
+    transform: translateX(5px);
+  }
+  88% {
+    transform: translateX(-2px);
+  }
+}
+
+.animate-paisa-shake {
+  animation: paisa-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

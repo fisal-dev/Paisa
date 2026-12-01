@@ -1,0 +1,212 @@
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { formatCompactINR, formatINR } from '@/lib/money';
+import type { CategorySpendItem, MonthlyBarPoint } from './selectors';
+
+interface MonthlyTooltipPayloadItem {
+  dataKey?: string;
+  value?: number;
+  payload?: MonthlyBarPoint;
+}
+
+interface MonthlyTooltipProps {
+  active?: boolean;
+  payload?: readonly MonthlyTooltipPayloadItem[];
+}
+
+function MonthlyTooltip({ active, payload }: MonthlyTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0]?.payload;
+  if (!point) return null;
+
+  const net = point.income - point.expense;
+
+  return (
+    <div className="rounded-xl border border-border-subtle bg-surface px-3 py-2 text-xs shadow-lg">
+      <p className="font-bold text-ink-primary">{point.monthLabel}</p>
+      <div className="mt-1.5 flex flex-col gap-0.5 font-mono tabular-money">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-income">Income</span>
+          <span className="font-semibold text-ink-primary">{formatINR(point.income)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-expense">Spent</span>
+          <span className="font-semibold text-ink-primary">{formatINR(point.expense)}</span>
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-4 border-t border-border-subtle pt-1">
+          <span className="text-ink-muted">Saved</span>
+          <span
+            className={
+              net < 0 ? 'font-bold text-expense' : 'font-bold text-ink-primary'
+            }
+          >
+            {formatINR(net)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface MonthlyBarChartProps {
+  data: readonly MonthlyBarPoint[];
+  onSelectMonth: (monthKey: string) => void;
+}
+
+export function MonthlyBarChart({ data, onSelectMonth }: MonthlyBarChartProps) {
+  const chartData = data.map((d) => ({ ...d }));
+
+  const handleBarClick = (_entry: unknown, index: number) => {
+    const point = data[index];
+    if (point) {
+      onSelectMonth(point.monthKey);
+    }
+  };
+
+  return (
+    <div className="h-[220px] w-full" data-testid="year-bar-chart">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart
+          data={chartData}
+          margin={{ top: 8, right: 4, left: -16, bottom: 0 }}
+          barCategoryGap="22%"
+          barGap={2}
+          onClick={(state) => {
+            const idx = state?.activeTooltipIndex;
+            if (typeof idx === 'number') {
+              const point = data[idx];
+              if (point) onSelectMonth(point.monthKey);
+            }
+          }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            vertical={false}
+            stroke="var(--border-subtle)"
+          />
+          <XAxis
+            dataKey="monthLabel"
+            axisLine={false}
+            tickLine={false}
+            tick={{ fill: 'var(--text-muted)', fontSize: 10, fontWeight: 600 }}
+            interval={0}
+          />
+          <YAxis
+            axisLine={false}
+            tickLine={false}
+            tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
+            tickFormatter={(v: number) => (v === 0 ? '0' : formatCompactINR(v))}
+            width={56}
+          />
+          <Tooltip
+            content={<MonthlyTooltip />}
+            cursor={{ fill: 'var(--bg-surface-muted)', opacity: 0.6 }}
+          />
+          <Bar
+            dataKey="income"
+            name="Income"
+            fill="#10b981"
+            radius={[4, 4, 0, 0]}
+            maxBarSize={12}
+            isAnimationActive={false}
+            className="cursor-pointer"
+            onClick={handleBarClick}
+          />
+          <Bar
+            dataKey="expense"
+            name="Spent"
+            fill="#f43f5e"
+            radius={[4, 4, 0, 0]}
+            maxBarSize={12}
+            isAnimationActive={false}
+            className="cursor-pointer"
+            onClick={handleBarClick}
+          />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+interface DonutTooltipPayloadItem {
+  payload?: CategorySpendItem;
+}
+
+interface DonutTooltipProps {
+  active?: boolean;
+  payload?: readonly DonutTooltipPayloadItem[];
+}
+
+function DonutTooltip({ active, payload }: DonutTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload;
+  if (!item) return null;
+
+  const pctLabel = item.percent > 0 && item.percent < 0.5 ? '<1%' : `${Math.round(item.percent)}%`;
+
+  return (
+    <div className="rounded-xl border border-border-subtle bg-surface px-3 py-2 text-xs shadow-lg">
+      <p className="font-bold text-ink-primary">
+        {item.icon} {item.name}
+      </p>
+      <p className="mt-1 font-mono font-semibold text-ink-secondary tabular-money">
+        {formatINR(item.amount)} · {pctLabel}
+      </p>
+    </div>
+  );
+}
+
+export interface CategoryDonutChartProps {
+  data: readonly CategorySpendItem[];
+  totalSpent: number;
+}
+
+export function CategoryDonutChart({ data, totalSpent }: CategoryDonutChartProps) {
+  const chartData = data.map((d) => ({ ...d }));
+
+  return (
+    <div className="relative mx-auto h-[200px] w-full max-w-[240px]" data-testid="year-donut-chart">
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie
+            data={chartData}
+            dataKey="amount"
+            nameKey="name"
+            cx="50%"
+            cy="50%"
+            innerRadius="62%"
+            outerRadius="88%"
+            paddingAngle={chartData.length > 1 ? 2 : 0}
+            stroke="none"
+            isAnimationActive={false}
+          >
+            {chartData.map((entry) => (
+              <Cell key={entry.name} fill={entry.hex} />
+            ))}
+          </Pie>
+          <Tooltip content={<DonutTooltip />} />
+        </PieChart>
+      </ResponsiveContainer>
+
+      {/* Center Total Label */}
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+          Total Spent
+        </span>
+        <span className="mt-0.5 font-mono text-lg font-extrabold text-ink-primary tabular-money">
+          {formatCompactINR(totalSpent)}
+        </span>
+      </div>
+    </div>
+  );
+}
