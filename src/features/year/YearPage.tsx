@@ -14,6 +14,7 @@ import { getCategoryColorStyle } from '@/lib/categoryColors';
 import { currentYearIST, getMonthShortName } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { formatINR } from '@/lib/money';
+import { useDirection } from '@/lib/motion';
 import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
 import type { Category, Entry } from '@/lib/types';
 import {
@@ -66,11 +67,8 @@ export function YearPage() {
   );
 
   const [pickedYear, setPickedYear] = useState<number>(currentYear);
-  const [yearSlide, setYearSlide] = useState<{ dir: 'next' | 'prev' | null; seq: number }>({
-    dir: null,
-    seq: 0,
-  });
   const selectedYear = availableYears.includes(pickedYear) ? pickedYear : currentYear;
+  const { direction: yearDir } = useDirection(selectedYear);
 
   // Month filter for "Spend by Category" (null = All months in selectedYear)
   const [filterMonthKey, setFilterMonthKey] = useState<string | null>(null);
@@ -81,10 +79,6 @@ export function YearPage() {
 
   const selectYearWithSlide = (nextYear: number) => {
     if (nextYear === selectedYear) return;
-    setYearSlide((prev) => ({
-      dir: nextYear > selectedYear ? 'next' : 'prev',
-      seq: prev.seq + 1,
-    }));
     setPickedYear(nextYear);
     setFilterMonthKey(null);
     setHighlightedCategory(null);
@@ -112,6 +106,7 @@ export function YearPage() {
     monthsWithDataSet.has(filterMonthKey)
       ? filterMonthKey
       : null;
+  const { direction: filterDir } = useDirection(activeFilterMonth ?? '');
 
   const filteredCategoryStats = useMemo(() => {
     if (!activeFilterMonth) {
@@ -157,10 +152,15 @@ export function YearPage() {
             <ChevronLeft className="h-5 w-5" />
           </Button>
 
-          <div className="px-1.5">
+          <div className="overflow-hidden px-1.5">
             <h1
+              key={selectedYear}
               data-testid="selected-year-heading"
-              className="font-mono text-lg min-[360px]:text-xl font-extrabold tracking-tight text-ink-primary tabular-money whitespace-nowrap"
+              className={cn(
+                'font-mono text-lg min-[360px]:text-xl font-extrabold tracking-tight text-ink-primary tabular-money whitespace-nowrap',
+                yearDir === 'forward' && 'paisa-title-next',
+                yearDir === 'backward' && 'paisa-title-prev'
+              )}
             >
               {selectedYear}
             </h1>
@@ -223,12 +223,12 @@ export function YearPage() {
 
       {/* Directional slide for KPI cards on year switch */}
       <section
-        key={`kpis-${selectedYear}-${yearSlide.seq}`}
+        key={selectedYear}
         aria-label="Annual key metrics"
         className={cn(
           'grid grid-cols-2 gap-2.5 min-[360px]:gap-3',
-          yearSlide.dir === 'next' && 'paisa-slide-next',
-          yearSlide.dir === 'prev' && 'paisa-slide-prev'
+          yearDir === 'forward' && 'paisa-slide-next',
+          yearDir === 'backward' && 'paisa-slide-prev'
         )}
       >
         <Card data-testid="kpi-income" className="min-w-0 p-3.5 min-[360px]:p-4">
@@ -413,9 +413,9 @@ export function YearPage() {
 
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
                     <div
-                      className="h-full rounded-full"
+                      className="paisa-bar-scale h-full w-full rounded-full"
                       style={{
-                        width: `${barPct}%`,
+                        transform: `scaleX(${barPct / 100})`,
                         backgroundColor: barColor,
                       }}
                     />
@@ -547,83 +547,91 @@ export function YearPage() {
           </div>
         </div>
 
-        {filteredCategoryStats.breakdown.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-5 py-10 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface-muted text-ink-muted">
-              <PieChartIcon className="h-5 w-5" aria-hidden="true" />
+        <div
+          key={activeFilterMonth ?? 'all'}
+          className={cn(
+            filterDir === 'forward' && 'paisa-seg-next',
+            filterDir === 'backward' && 'paisa-seg-prev'
+          )}
+        >
+          {filteredCategoryStats.breakdown.length === 0 ? (
+            <div className="flex flex-col items-center justify-center px-5 py-10 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface-muted text-ink-muted">
+                <PieChartIcon className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-semibold text-ink-primary">
+                No expenses recorded{' '}
+                {activeFilterMonth
+                  ? `in ${getMonthShortName(activeFilterMonth)} ${selectedYear}`
+                  : `in ${selectedYear}`}
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">
+                Category shares will appear here once you log expenses.
+              </p>
             </div>
-            <p className="mt-3 text-sm font-semibold text-ink-primary">
-              No expenses recorded{' '}
-              {activeFilterMonth
-                ? `in ${getMonthShortName(activeFilterMonth)} ${selectedYear}`
-                : `in ${selectedYear}`}
-            </p>
-            <p className="mt-1 text-xs text-ink-muted">
-              Category shares will appear here once you log expenses.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="px-4 py-4">
-              <CategoryDonutChart
-                data={filteredCategoryStats.breakdown}
-                totalSpent={filteredCategoryStats.totalSpent}
-              />
-            </div>
+          ) : (
+            <>
+              <div className="px-4 py-4">
+                <CategoryDonutChart
+                  data={filteredCategoryStats.breakdown}
+                  totalSpent={filteredCategoryStats.totalSpent}
+                />
+              </div>
 
-            <div
-              data-testid="category-ranked-list"
-              className="divide-y divide-border-subtle border-t border-border-subtle"
-            >
-              {filteredCategoryStats.breakdown.map((cat) => {
-                const style = getCategoryColorStyle(cat.color);
-                return (
-                  <div
-                    key={cat.name}
-                    className="flex items-center gap-3 px-4 py-3"
-                  >
-                    <span
-                      className={cn(
-                        'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-sm leading-none',
-                        style.selectedBg,
-                        style.selectedBorder
-                      )}
-                      aria-hidden="true"
+              <div
+                data-testid="category-ranked-list"
+                className="divide-y divide-border-subtle border-t border-border-subtle"
+              >
+                {filteredCategoryStats.breakdown.map((cat) => {
+                  const style = getCategoryColorStyle(cat.color);
+                  return (
+                    <div
+                      key={cat.name}
+                      className="flex items-center gap-3 px-4 py-3"
                     >
-                      {cat.icon}
-                    </span>
+                      <span
+                        className={cn(
+                          'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-sm leading-none',
+                          style.selectedBg,
+                          style.selectedBorder
+                        )}
+                        aria-hidden="true"
+                      >
+                        {cat.icon}
+                      </span>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p className="min-w-0 truncate text-sm font-semibold text-ink-primary">
-                          {cat.name}
-                        </p>
-                        <p className="shrink-0 whitespace-nowrap font-mono text-sm font-bold text-ink-primary tabular-money">
-                          {formatINR(cat.amount)}
-                        </p>
-                      </div>
-
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.max(2, Math.min(100, cat.percent))}%`,
-                              backgroundColor: cat.hex,
-                            }}
-                          />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="min-w-0 truncate text-sm font-semibold text-ink-primary">
+                            {cat.name}
+                          </p>
+                          <p className="shrink-0 whitespace-nowrap font-mono text-sm font-bold text-ink-primary tabular-money">
+                            {formatINR(cat.amount)}
+                          </p>
                         </div>
-                        <span className="w-9 shrink-0 text-right font-mono text-[11px] font-semibold text-ink-muted tabular-money">
-                          {formatSharePercent(cat.percent)}
-                        </span>
+
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
+                            <div
+                              className="paisa-bar-scale h-full w-full rounded-full"
+                              style={{
+                                transform: `scaleX(${Math.max(0.02, Math.min(1, cat.percent / 100))})`,
+                                backgroundColor: cat.hex,
+                              }}
+                            />
+                          </div>
+                          <span className="w-9 shrink-0 text-right font-mono text-[11px] font-semibold text-ink-muted tabular-money">
+                            {formatSharePercent(cat.percent)}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
       </Card>
 
       <ExportDialog

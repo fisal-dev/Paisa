@@ -10,6 +10,7 @@ import {
 import { Button, Card, cn } from '@/components/ui';
 import { getCategoryColorStyle } from '@/lib/categoryColors';
 import { db, reorderCategoriesLocal, saveCategoryLocal } from '@/lib/db';
+import { useDirection } from '@/lib/motion';
 import type { Category, EntryType } from '@/lib/types';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
 
@@ -29,6 +30,7 @@ interface DragSession {
 export function CategoriesSection() {
   const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
   const [selectedType, setSelectedType] = useState<EntryType>('expense');
+  const { direction: typeDir } = useDirection(selectedType);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
 
@@ -306,6 +308,14 @@ export function CategoriesSection() {
       </div>
 
       {/* Active Categories List (Drag Reorderable) */}
+      <div
+        key={selectedType}
+        className={cn(
+          'flex flex-col gap-3',
+          typeDir === 'forward' && 'paisa-seg-next',
+          typeDir === 'backward' && 'paisa-seg-prev'
+        )}
+      >
       <Card padded={false} className="overflow-hidden">
         {displayedActive.length === 0 ? (
           <p className="px-4 py-6 text-center text-xs text-ink-muted">
@@ -424,6 +434,7 @@ export function CategoriesSection() {
           </div>
         </Card>
       ) : null}
+      </div>
 
       <CategoryFormModal
         open={modalOpen}

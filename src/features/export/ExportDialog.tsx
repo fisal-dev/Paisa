@@ -20,6 +20,7 @@ import {
 } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { formatINR } from '@/lib/money';
+import { usePresence } from '@/lib/motion';
 import type { Entry } from '@/lib/types';
 import {
   triggerBlobDownload,
@@ -68,17 +69,36 @@ function canShareFiles(): boolean {
 }
 
 export function ExportDialog(props: ExportDialogProps) {
-  if (!props.open) return null;
+  const { mounted, visible, animating } = usePresence(props.open, 196);
+  if (!mounted) return null;
   const key =
     props.initialPeriod.kind === 'month'
       ? `m:${props.initialPeriod.monthKey}`
       : props.initialPeriod.kind === 'year'
         ? `y:${props.initialPeriod.year}`
         : 'all';
-  return <ExportDialogContent key={key} {...props} />;
+  return (
+    <ExportDialogContent
+      key={key}
+      {...props}
+      visible={visible}
+      animating={animating}
+    />
+  );
 }
 
-function ExportDialogContent({ initialPeriod, onClose }: ExportDialogProps) {
+interface ExportDialogContentProps extends ExportDialogProps {
+  visible: boolean;
+  animating: boolean;
+}
+
+function ExportDialogContent({
+  open,
+  initialPeriod,
+  onClose,
+  visible,
+  animating,
+}: ExportDialogContentProps) {
   const { showToast } = useQuickAdd();
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -148,6 +168,7 @@ function ExportDialogContent({ initialPeriod, onClose }: ExportDialogProps) {
 
   // Focus trap + Escape to close + restore previous focus
   useEffect(() => {
+    if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     const container = dialogRef.current;
     if (container) {
@@ -181,7 +202,7 @@ function ExportDialogContent({ initialPeriod, onClose }: ExportDialogProps) {
       window.removeEventListener('keydown', onKeyDown);
       previousFocus?.focus?.();
     };
-  }, [exporting, onClose]);
+  }, [open, exporting, onClose]);
 
   const handleExport = async () => {
     if (exporting || previewStats.count === 0) return;
@@ -244,7 +265,11 @@ function ExportDialogContent({ initialPeriod, onClose }: ExportDialogProps) {
   return (
     <Portal>
       <div
-        className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+        data-state={visible ? 'open' : 'closed'}
+        className={cn(
+          'paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4',
+          !visible && 'pointer-events-none'
+        )}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-dialog-title"
@@ -254,7 +279,9 @@ function ExportDialogContent({ initialPeriod, onClose }: ExportDialogProps) {
       >
         <div
           ref={dialogRef}
-          className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
+          data-state={visible ? 'open' : 'closed'}
+          data-animating={animating ? 'true' : undefined}
+          className="paisa-responsive-dialog max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
           style={{ paddingBottom: 'max(1.25rem, calc(1rem + var(--safe-bottom)))' }}
           onClick={(e) => e.stopPropagation()}
         >

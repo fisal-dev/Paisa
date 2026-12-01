@@ -28,6 +28,7 @@ import {
   updateWarmHomeCache,
 } from '@/lib/homeCache';
 import { formatINR } from '@/lib/money';
+import { prefersReducedMotion, useDirection, useFlip } from '@/lib/motion';
 import { useLiveISTClock } from '@/lib/useLiveISTClock';
 import type { Category, Entry } from '@/lib/types';
 import { MonthSummaryCard } from './MonthSummaryCard';
@@ -45,25 +46,25 @@ const MONTH_SWIPE_THRESHOLD_PX = 56;
 const EMPTY_ENTRIES: Entry[] = [];
 const EMPTY_CATEGORIES: Category[] = [];
 
+// Tracks months already viewed this session so row entrance stagger only plays
+// on the first visit to a switched month (never on initial app load or sync refresh).
+const visitedMonthsThisSession = new Set<string>();
+
 export function HomePage() {
   const { openQuickAdd, openEditEntry, showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentMonth, today, greeting, todayDisplay } = useLiveISTClock();
-  const [slideState, setSlideState] = useState<{ dir: 'next' | 'prev' | null; seq: number }>({
-    dir: null,
-    seq: 0,
-  });
-  const [collapsingIds, setCollapsingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [exitingIds, setExitingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [exportOpen, setExportOpen] = useState(false);
-  const [mountSnapshotIds, setMountSnapshotIds] = useState<ReadonlySet<string> | null>(() => {
-    const warm = getWarmHomeEntries(currentMonth);
-    return warm ? new Set(warm.map((e) => e.id)) : null;
-  });
+  const [exportRequested, setExportRequested] = useState(false);
 
   const paramMonth = searchParams.get('month');
   const monthKey =
     paramMonth && isValidMonthKey(paramMonth) ? paramMonth : currentMonth;
+
+  const { direction: monthDir } = useDirection(monthKey);
+  const entriesSectionRef = useRef<HTMLElement | null>(null);
 
   const warmEntries = getWarmHomeEntries(monthKey);
   const warmCategories = getWarmCategories();
@@ -106,6 +107,19 @@ export function HomePage() {
       updateWarmHomeCache(monthKey, entriesResult, dbCategoriesResult);
     }
   }, [monthKey, entriesResult, dbCategoriesResult]);
+
+  // Mark month as visited once loaded so revisits & sync refreshes never re-stagger rows
+  useEffect(() => {
+    if (!isLoadingMonth) {
+      visitedMonthsThisSession.add(monthKey);
+    }
+  }, [monthKey, isLoadingMonth]);
+
+  const shouldStaggerMonth =
+    monthDir !== 'none' && !visitedMonthsThisSession.has(monthKey);
+
+  const entriesIdsKey = useMemo(() => entries.map((e) => e.id).join(','), [entries]);
+  const { capturePositions } = useFlip(entriesSectionRef, entriesIdsKey);
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, Category>();
@@ -151,8 +165,6 @@ export function HomePage() {
   }, [entries]);
 
   const setMonth = (nextMonth: string) => {
-    const dir: 'next' | 'prev' = nextMonth > monthKey ? 'next' : 'prev';
-    setSlideState((prev) => ({ dir, seq: prev.seq + 1 }));
     setSearchParams(nextMonth === currentMonth ? {} : { month: nextMonth }, {
       replace: true,
     });
@@ -163,16 +175,19 @@ export function HomePage() {
   };
 
   const handleDeleteEntry = async (entry: Entry) => {
-    setCollapsingIds((prev) => {
+    setExitingIds((prev) => {
       const next = new Set(prev);
       next.add(entry.id);
       return next;
     });
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 180);
-    });
+    if (!prefersReducedMotion()) {
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 105);
+      });
+    }
+    capturePositions();
     const deleted = await softDeleteEntryLocal(entry.id);
-    setCollapsingIds((prev) => {
+    setExitingIds((prev) => {
       const next = new Set(prev);
       next.delete(entry.id);
       return next;
@@ -185,11 +200,6 @@ export function HomePage() {
       }
     );
   };
-
-  // Capture initial entry IDs on first data paint when cold-started (no warm cache)
-  if (mountSnapshotIds === null && !isLoadingMonth) {
-    setMountSnapshotIds(new Set(entries.map((e) => e.id)));
-  }
 
   // Horizontal swipe gesture on the month header / summary card / empty area
   const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
@@ -263,8 +273,15 @@ export function HomePage() {
           <ChevronLeft className="h-5 w-5" />
         </Button>
 
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center text-center">
-          <h1 className="max-w-full truncate text-base min-[360px]:text-lg font-bold leading-tight tracking-tight text-ink-primary">
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden text-center">
+          <h1
+            key={monthKey}
+            className={cn(
+              'max-w-full truncate text-base min-[360px]:text-lg font-bold leading-tight tracking-tight text-ink-primary',
+              monthDir === 'forward' && 'paisa-title-next',
+              monthDir === 'backward' && 'paisa-title-prev'
+            )}
+          >
             {formatMonthYear(monthKey)}
           </h1>
           <div className="flex h-4 items-center gap-1.5">
@@ -302,7 +319,10 @@ export function HomePage() {
           <Button
             variant="secondary"
             size="icon"
-            onClick={() => setExportOpen(true)}
+            onClick={() => {
+              setExportRequested(true);
+              setExportOpen(true);
+            }}
             aria-label="Export"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
@@ -312,11 +332,11 @@ export function HomePage() {
 
       {/* Directional slide wrapper for month switches (un-animated on first paint) */}
       <div
-        key={`${monthKey}-${slideState.seq}`}
+        key={monthKey}
         className={cn(
           'flex flex-col gap-5',
-          slideState.dir === 'next' && 'paisa-slide-next',
-          slideState.dir === 'prev' && 'paisa-slide-prev'
+          monthDir === 'forward' && 'paisa-slide-next',
+          monthDir === 'backward' && 'paisa-slide-prev'
         )}
       >
         {/* Income / Spent / Balance + Spent % Bar Card */}
@@ -327,7 +347,7 @@ export function HomePage() {
         />
 
         {/* Day-Grouped Entries (newest first) or Friendly Empty State */}
-        <section aria-label="Entries" className="flex flex-col gap-4">
+        <section ref={entriesSectionRef} aria-label="Entries" className="flex flex-col gap-4">
           {isLoadingMonth ? (
             <div className="min-h-[220px]" aria-hidden="true" />
           ) : dayGroups.length === 0 ? (
@@ -356,7 +376,11 @@ export function HomePage() {
             (() => {
               let rowCounter = 0;
               return dayGroups.map((group) => (
-                <div key={group.date} className="flex flex-col gap-2">
+                <div
+                  key={group.date}
+                  data-flip-id={`day-${group.date}`}
+                  className="flex flex-col gap-2"
+                >
                   <div className="flex items-center justify-between gap-2 px-1">
                     <h2 className="min-w-0 truncate text-xs font-bold uppercase tracking-wider text-ink-muted">
                       {formatDayHeader(group.date, today)}
@@ -376,31 +400,27 @@ export function HomePage() {
                   >
                     {group.entries.map((entry) => {
                       const idx = rowCounter++;
-                      const isNewRow =
-                        mountSnapshotIds !== null && !mountSnapshotIds.has(entry.id);
-                      const isCollapsing = collapsingIds.has(entry.id);
+                      const isExiting = exitingIds.has(entry.id);
                       const staggerStyle: CSSProperties | undefined =
-                        isNewRow && idx < 8
+                        shouldStaggerMonth && idx < 8
                           ? ({ '--stagger': idx } as CSSProperties)
                           : undefined;
                       return (
                         <div
                           key={entry.id}
+                          data-flip-id={entry.id}
                           className={cn(
-                            'paisa-row-collapse',
-                            isNewRow && idx < 8 && 'paisa-row-enter'
+                            isExiting && 'paisa-row-exit',
+                            !isExiting && shouldStaggerMonth && idx < 8 && 'paisa-row-enter'
                           )}
-                          data-collapsing={isCollapsing ? 'true' : undefined}
                           style={staggerStyle}
                         >
-                          <div>
-                            <SwipeableEntryRow
-                              entry={entry}
-                              category={categoryMap.get(entry.category)}
-                              onEdit={openEditEntry}
-                              onDelete={(target) => void handleDeleteEntry(target)}
-                            />
-                          </div>
+                          <SwipeableEntryRow
+                            entry={entry}
+                            category={categoryMap.get(entry.category)}
+                            onEdit={openEditEntry}
+                            onDelete={(target) => void handleDeleteEntry(target)}
+                          />
                         </div>
                       );
                     })}
@@ -412,7 +432,7 @@ export function HomePage() {
         </section>
       </div>
 
-      {exportOpen ? (
+      {exportRequested ? (
         <Suspense fallback={null}>
           <ExportDialog
             open={exportOpen}

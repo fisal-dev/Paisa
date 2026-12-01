@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
-import { Button, Portal } from '@/components/ui';
+import { Button, cn, Portal } from '@/components/ui';
+import { usePresence } from '@/lib/motion';
 import { clearBiometricCredential } from './biometric';
 import { PinPad } from './PinPad';
 import { clearLockoutState, savePin, verifyPin } from './storage';
@@ -14,11 +15,25 @@ export interface ChangePinModalProps {
 type ChangeStep = 'current' | 'new' | 'confirm' | 'done';
 
 export function ChangePinModal(props: ChangePinModalProps) {
-  if (!props.open) return null;
-  return <ChangePinModalContent {...props} />;
+  const { mounted, visible, animating } = usePresence(props.open, 196);
+  if (!mounted) return null;
+  return (
+    <ChangePinModalContent {...props} visible={visible} animating={animating} />
+  );
 }
 
-function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
+interface ChangePinModalContentProps extends ChangePinModalProps {
+  visible: boolean;
+  animating: boolean;
+}
+
+function ChangePinModalContent({
+  open,
+  onClose,
+  onPinChanged,
+  visible,
+  animating,
+}: ChangePinModalContentProps) {
   const [step, setStep] = useState<ChangeStep>('current');
   const [draft, setDraft] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -27,12 +42,13 @@ function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  }, [open, busy, onClose]);
 
   const shakeWithError = (message: string) => {
     setError(message);
@@ -113,7 +129,11 @@ function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
   return (
     <Portal>
     <div
-      className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+      data-state={visible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4',
+        !visible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="change-pin-title"
@@ -122,7 +142,9 @@ function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
       }}
     >
       <div
-        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[400px] sm:rounded-3xl"
+        data-state={visible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-responsive-dialog max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[400px] sm:rounded-3xl"
         style={{ paddingBottom: 'max(1.5rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >

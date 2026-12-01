@@ -20,6 +20,7 @@ import {
   softDeleteEntryLocal,
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
+import { useDirection, usePresence } from '@/lib/motion';
 import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
 import { useLiveISTClock } from '@/lib/useLiveISTClock';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
@@ -32,49 +33,15 @@ const KEYPAD_TOP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
 export function QuickAddSheet() {
   const { open, editingEntry, closeSheet, showToast } = useQuickAdd();
-  const [rendered, setRendered] = useState(open);
-  const [sheetVisible, setSheetVisible] = useState(false);
-  const [animating, setAnimating] = useState(false);
-  const [prevOpen, setPrevOpen] = useState(open);
+  const { mounted, visible, animating } = usePresence(open, 196);
   useBodyScrollLock(open);
 
-  if (open !== prevOpen) {
-    setPrevOpen(open);
-    if (open) {
-      setRendered(true);
-      setAnimating(true);
-    } else {
-      setSheetVisible(false);
-      setAnimating(true);
-    }
-  }
-
-  useEffect(() => {
-    if (open) {
-      const raf = window.requestAnimationFrame(() => {
-        setSheetVisible(true);
-      });
-      const done = window.setTimeout(() => setAnimating(false), 260);
-      return () => {
-        window.cancelAnimationFrame(raf);
-        window.clearTimeout(done);
-      };
-    }
-
-    if (!rendered) return;
-    const hideTimer = window.setTimeout(() => {
-      setRendered(false);
-      setAnimating(false);
-    }, 190);
-    return () => window.clearTimeout(hideTimer);
-  }, [open, rendered]);
-
-  if (!rendered) return null;
+  if (!mounted) return null;
 
   return (
     <QuickAddSheetContent
       open={open}
-      sheetVisible={sheetVisible}
+      sheetVisible={visible}
       animating={animating}
       editingEntry={editingEntry}
       closeSheet={closeSheet}
@@ -104,6 +71,7 @@ function QuickAddSheetContent({
   const { today, yesterday, cutoff30Days } = useLiveISTClock();
 
   const [type, setType] = useState<EntryType>(() => editingEntry?.type ?? 'expense');
+  const { direction: typeDir } = useDirection(type);
   const [amountDigits, setAmountDigits] = useState(() =>
     editingEntry && editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : ''
   );
@@ -534,13 +502,17 @@ function QuickAddSheetContent({
           </div>
 
           {/* Category Chips (sorted by most used in last 30 days) */}
-          <div className="mt-2.5">
+          <div className="mt-2.5 overflow-hidden">
             <div
               key={type}
               ref={setCategoryRowEl}
               role="radiogroup"
               aria-label="Category"
-              className="paisa-chip-fade no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]"
+              className={cn(
+                'no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]',
+                typeDir === 'forward' && 'paisa-seg-next',
+                typeDir === 'backward' && 'paisa-seg-prev'
+              )}
             >
               {sortedCategories.map((cat) => {
                 const selected = category === cat.name;
@@ -645,21 +617,18 @@ function QuickAddSheetContent({
               </div>
             ) : null}
 
-            {/* Optional Note Field (grid-template-rows 0fr -> 1fr + opacity over 180ms) */}
-            <div className="paisa-collapse-grid" data-open={showNote ? 'true' : 'false'}>
-              <div>
-                <input
-                  type="text"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Note (optional, e.g. 6.94 Ltr)"
-                  aria-label="Note"
-                  maxLength={140}
-                  tabIndex={showNote ? 0 : -1}
-                  className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
-                />
-              </div>
-            </div>
+            {/* Optional Note Field (transform + opacity reveal only) */}
+            {showNote ? (
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Note (optional, e.g. 6.94 Ltr)"
+                aria-label="Note"
+                maxLength={140}
+                className="paisa-note-reveal h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+              />
+            ) : null}
 
             {/* Date Chips: Today / Yesterday / Pick */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -796,23 +765,21 @@ function QuickAddSheetContent({
         </div>
       </div>
 
-      {newCategoryOpen ? (
-        <div onClick={(e) => e.stopPropagation()}>
-          <CategoryFormModal
-            open
-            initialType={type}
-            editingCategory={null}
-            existingNames={allCategoryNames}
-            nextOrder={nextCategoryOrder}
-            onClose={() => setNewCategoryOpen(false)}
-            onSaved={(saved) => {
-              setType(saved.type);
-              setCategory(saved.name);
-              setNewlyCreatedCategory(saved.name);
-            }}
-          />
-        </div>
-      ) : null}
+      <div onClick={(e) => e.stopPropagation()}>
+        <CategoryFormModal
+          open={newCategoryOpen}
+          initialType={type}
+          editingCategory={null}
+          existingNames={allCategoryNames}
+          nextOrder={nextCategoryOrder}
+          onClose={() => setNewCategoryOpen(false)}
+          onSaved={(saved) => {
+            setType(saved.type);
+            setCategory(saved.name);
+            setNewlyCreatedCategory(saved.name);
+          }}
+        />
+      </div>
     </div>
   );
 }

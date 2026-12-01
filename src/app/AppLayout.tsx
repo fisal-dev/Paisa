@@ -5,6 +5,7 @@ import { cn } from '@/components/ui';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { UndoToast } from '@/features/quickAdd/UndoToast';
 import { SyncBadge } from '@/features/sync/SyncBadge';
+import { useDirection } from '@/lib/motion';
 
 const QuickAddSheet = lazy(() => import('@/features/quickAdd/QuickAddSheet'));
 
@@ -27,21 +28,41 @@ function getActiveTabIndex(pathname: string): number {
   return 0;
 }
 
+function AnimatedOutlet({ tabIndex }: { tabIndex: number }) {
+  const location = useLocation();
+  const { direction, changeKey } = useDirection(tabIndex);
+
+  // Start each tab at top on switch without jumping during initial mount
+  useEffect(() => {
+    if (changeKey > 0) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [changeKey]);
+
+  const animClass =
+    direction === 'forward'
+      ? 'paisa-tab-forward'
+      : direction === 'backward'
+        ? 'paisa-tab-backward'
+        : undefined;
+
+  return (
+    <div
+      key={location.pathname}
+      data-testid="animated-route-view"
+      className={animClass}
+    >
+      <Outlet />
+    </div>
+  );
+}
+
 function AppShell() {
   const { open, openQuickAdd } = useQuickAdd();
   const location = useLocation();
   const [sheetLoaded, setSheetLoaded] = useState(false);
 
-  // Track whether user has switched routes since initial unlock mount.
-  // Keeping first mount un-animated preserves CLS = 0 on unlock.
-  const [initialPath] = useState(location.pathname);
-  const [hasNavigated, setHasNavigated] = useState(false);
-
-  if (!hasNavigated && location.pathname !== initialPath) {
-    setHasNavigated(true);
-  }
-
-  // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible with 0 jump
+  // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible
   if (open && !sheetLoaded) {
     setSheetLoaded(true);
   }
@@ -63,7 +84,7 @@ function AppShell() {
         className="relative mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-app sm:border-x sm:border-border-subtle"
         style={{ boxShadow: 'var(--shadow-shell)' }}
       >
-        {/* Solid Opaque Top Header with safe-area padding */}
+        {/* Solid Opaque Top Header — never animates */}
         <header
           data-testid="app-top-header"
           className="sticky top-0 z-30 border-b border-border-subtle bg-surface"
@@ -92,21 +113,16 @@ function AppShell() {
           </div>
         </header>
 
-        {/* Main Content — clears bottom tab bar + 56px FAB + 16px gap + breathing room + safe-area */}
+        {/* Main Content — overflow-x: clip prevents horizontal overflow during slides */}
         <main
-          className="flex-1 px-3 pt-4 min-[360px]:px-4"
+          className="flex-1 overflow-x-clip px-3 pt-4 min-[360px]:px-4"
           style={{
-            paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 5.5rem)',
+            paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
             paddingLeft: 'max(0.75rem, var(--safe-left))',
             paddingRight: 'max(0.75rem, var(--safe-right))',
           }}
         >
-          <div
-            key={location.pathname}
-            className={hasNavigated ? 'paisa-page-enter' : undefined}
-          >
-            <Outlet />
-          </div>
+          <AnimatedOutlet tabIndex={activeTabIndex} />
         </main>
 
         {/* Floating + Action Button anchored bottom-right inside the 480px column */}
@@ -121,7 +137,7 @@ function AppShell() {
               type="button"
               onClick={openQuickAdd}
               aria-label="Quick add entry"
-              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-on paisa-press paisa-hover-brand cursor-pointer"
+              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-on paisa-press paisa-hover-brand paisa-hover-lift cursor-pointer"
               style={{ boxShadow: 'var(--shadow-fab)' }}
             >
               <Plus className="h-7 w-7 stroke-[2.5]" aria-hidden="true" />
@@ -129,7 +145,7 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Solid Opaque Fixed Bottom Tab Bar with sliding active pill */}
+        {/* Solid Opaque Fixed Bottom Tab Bar — never animates; active pill slides via transform */}
         <nav
           data-testid="app-bottom-tabbar"
           aria-label="Primary navigation"
@@ -140,7 +156,7 @@ function AppShell() {
           }}
         >
           <div className="relative grid h-16 grid-cols-3 items-center px-2">
-            {/* Sliding active pill indicator (220ms ease-out) */}
+            {/* Sliding active pill indicator (--dur-base ease-out) */}
             <div
               aria-hidden="true"
               className="paisa-tab-pill pointer-events-none absolute top-[10px] left-2 flex w-[calc((100%-1rem)/3)] justify-center"
@@ -156,15 +172,25 @@ function AppShell() {
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'relative z-10 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold paisa-press transition-opacity duration-180',
+                    'relative z-10 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold paisa-press cursor-pointer',
                     isActive ? 'text-brand' : 'text-ink-muted'
                   )
                 }
               >
-                <span className="flex h-7 w-12 items-center justify-center">
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <span>{label}</span>
+                {({ isActive }) => (
+                  <>
+                    <span
+                      key={isActive ? 'active' : 'idle'}
+                      className={cn(
+                        'flex h-7 w-12 items-center justify-center',
+                        isActive && 'paisa-tab-icon-pop'
+                      )}
+                    >
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <span>{label}</span>
+                  </>
+                )}
               </NavLink>
             ))}
           </div>

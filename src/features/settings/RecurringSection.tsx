@@ -8,6 +8,7 @@ import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors'
 import { currentMonthKeyIST } from '@/lib/dates';
 import { db, saveRecurringRuleLocal } from '@/lib/db';
 import { formatSignedINR } from '@/lib/money';
+import { usePresence } from '@/lib/motion';
 import type { Category, EntryType, RecurringRule } from '@/lib/types';
 
 interface RecurringFormModalProps {
@@ -18,20 +19,31 @@ interface RecurringFormModalProps {
 }
 
 function RecurringFormModal(props: RecurringFormModalProps) {
-  if (!props.open) return null;
+  const { mounted, visible, animating } = usePresence(props.open, 196);
+  if (!mounted) return null;
   return (
     <RecurringFormModalContent
       key={props.editingRule ? props.editingRule.id : 'new'}
       {...props}
+      visible={visible}
+      animating={animating}
     />
   );
 }
 
+interface RecurringFormModalContentProps extends RecurringFormModalProps {
+  visible: boolean;
+  animating: boolean;
+}
+
 function RecurringFormModalContent({
+  open,
   editingRule,
   categories,
   onClose,
-}: RecurringFormModalProps) {
+  visible,
+  animating,
+}: RecurringFormModalContentProps) {
   const isEdit = editingRule !== null;
 
   const [type, setType] = useState<EntryType>(() => editingRule?.type ?? 'expense');
@@ -71,12 +83,13 @@ function RecurringFormModalContent({
     : (typeCategories[0]?.name ?? '');
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !saving) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [saving, onClose]);
+  }, [open, saving, onClose]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -138,7 +151,11 @@ function RecurringFormModalContent({
   return (
     <Portal>
     <div
-      className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+      data-state={visible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4',
+        !visible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="recurring-modal-title"
@@ -147,7 +164,9 @@ function RecurringFormModalContent({
       }}
     >
       <div
-        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
+        data-state={visible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-responsive-dialog max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
         style={{ paddingBottom: 'max(1.25rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -170,15 +189,20 @@ function RecurringFormModalContent({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3.5">
           {/* Type Toggle */}
-          <div className="inline-flex w-full rounded-xl border border-border-subtle bg-surface-muted p-0.5">
+          <div className="relative grid w-full grid-cols-2 rounded-xl border border-border-subtle bg-surface-muted p-0.5">
+            <div
+              aria-hidden="true"
+              className="paisa-pill-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-lg bg-surface shadow-xs"
+              style={{
+                transform: type === 'income' ? 'translateX(100%)' : 'translateX(0%)',
+              }}
+            />
             <button
               type="button"
               onClick={() => setType('expense')}
               className={cn(
-                'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
-                type === 'expense'
-                  ? 'bg-surface text-expense shadow-xs'
-                  : 'text-ink-muted hover:text-ink-primary'
+                'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer',
+                type === 'expense' ? 'text-expense' : 'text-ink-muted hover:text-ink-primary'
               )}
             >
               Expense
@@ -187,10 +211,8 @@ function RecurringFormModalContent({
               type="button"
               onClick={() => setType('income')}
               className={cn(
-                'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
-                type === 'income'
-                  ? 'bg-surface text-income shadow-xs'
-                  : 'text-ink-muted hover:text-ink-primary'
+                'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer',
+                type === 'income' ? 'text-income' : 'text-ink-muted hover:text-ink-primary'
               )}
             >
               Income

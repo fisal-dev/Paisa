@@ -1,6 +1,7 @@
-import { Portal } from '@/components/ui';
 import { useEffect, useState } from 'react';
 import { Fingerprint, X } from 'lucide-react';
+import { cn, Portal } from '@/components/ui';
+import { usePresence } from '@/lib/motion';
 import { PinPad } from './PinPad';
 import { verifyPin } from './storage';
 
@@ -13,28 +14,40 @@ export interface ConfirmPinModalProps {
 }
 
 export function ConfirmPinModal(props: ConfirmPinModalProps) {
-  if (!props.open) return null;
-  return <ConfirmPinModalContent {...props} />;
+  const { mounted, visible, animating } = usePresence(props.open, 154);
+  if (!mounted) return null;
+  return (
+    <ConfirmPinModalContent {...props} visible={visible} animating={animating} />
+  );
+}
+
+interface ConfirmPinModalContentProps extends ConfirmPinModalProps {
+  visible: boolean;
+  animating: boolean;
 }
 
 function ConfirmPinModalContent({
+  open,
   title,
   subtitle,
   onClose,
   onVerified,
-}: ConfirmPinModalProps) {
+  visible,
+  animating,
+}: ConfirmPinModalContentProps) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [shaking, setShaking] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  }, [open, busy, onClose]);
 
   const handleComplete = async (entered: string) => {
     if (busy) return;
@@ -69,7 +82,11 @@ function ConfirmPinModalContent({
   return (
     <Portal>
     <div
-      className="paisa-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] overscroll-contain"
+      data-state={visible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] overscroll-contain',
+        !visible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-pin-title"
@@ -78,7 +95,9 @@ function ConfirmPinModalContent({
       }}
     >
       <div
-        className="paisa-modal-in w-full max-w-[380px] overflow-y-auto rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl overscroll-contain"
+        data-state={visible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-dialog-panel w-full max-w-[380px] overflow-y-auto rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl overscroll-contain"
         style={{
           maxHeight: 'calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem)',
         }}

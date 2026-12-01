@@ -1,7 +1,7 @@
-import { useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { cn } from '@/components/ui';
 import { formatINR } from '@/lib/money';
+import { useCountUp } from '@/lib/motion';
 
 export interface MonthSummaryCardProps {
   income: number;
@@ -10,11 +10,10 @@ export interface MonthSummaryCardProps {
 }
 
 export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardProps) {
-  // Cross-fade summary amounts only when values change after first mount (no count-up or load fade)
-  const [initialValues] = useState(() => ({ income, spent, balance }));
-  const incomeChanged = income !== initialValues.income;
-  const spentChanged = spent !== initialValues.spent;
-  const balanceChanged = balance !== initialValues.balance;
+  const displayIncome = useCountUp(income, 300);
+  const displaySpent = useCountUp(spent, 300);
+  const displayBalance = useCountUp(balance, 300);
+
   const isNegative = balance < 0;
   const rawPct =
     income > 0 ? Math.round((spent / income) * 100) : spent > 0 ? 100 : 0;
@@ -51,15 +50,13 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
             Balance
           </p>
           <p
-            key={balanceChanged ? `bal-${balance}` : 'bal-init'}
             data-testid="month-balance"
             className={cn(
               'mt-1 truncate whitespace-nowrap font-mono text-2xl min-[360px]:text-3xl font-bold tracking-tight tabular-money',
-              isNegative ? 'text-rose-300' : 'text-white',
-              balanceChanged && 'paisa-value-fade'
+              isNegative ? 'text-rose-300' : 'text-white'
             )}
           >
-            {formatINR(balance)}
+            {formatINR(displayBalance)}
           </p>
         </div>
 
@@ -76,7 +73,7 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
         </span>
       </div>
 
-      {/* Spent % Progress Bar */}
+      {/* Spent % Progress Bar (scaleX only — never animates width) */}
       <div className="relative mt-4">
         <div
           role="progressbar"
@@ -87,9 +84,10 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
           className="h-2 w-full overflow-hidden rounded-full bg-white/15"
         >
           <div
-            className="h-full rounded-full"
+            data-testid="month-spent-bar"
+            className="paisa-bar-scale h-full w-full rounded-full"
             style={{
-              width: `${clampedPct}%`,
+              transform: `scaleX(${clampedPct / 100})`,
               backgroundColor: barColor,
             }}
           />
@@ -105,14 +103,10 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium text-blue-100/75">Income</p>
             <p
-              key={incomeChanged ? `inc-${income}` : 'inc-init'}
               data-testid="month-income"
-              className={cn(
-                'truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-emerald-200 tabular-money',
-                incomeChanged && 'paisa-value-fade'
-              )}
+              className="truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-emerald-200 tabular-money"
             >
-              {formatINR(income)}
+              {formatINR(displayIncome)}
             </p>
           </div>
         </div>
@@ -124,14 +118,10 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium text-blue-100/75">Spent</p>
             <p
-              key={spentChanged ? `sp-${spent}` : 'sp-init'}
               data-testid="month-spent"
-              className={cn(
-                'truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-white tabular-money',
-                spentChanged && 'paisa-value-fade'
-              )}
+              className="truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-white tabular-money"
             >
-              {formatINR(spent)}
+              {formatINR(displaySpent)}
             </p>
           </div>
         </div>

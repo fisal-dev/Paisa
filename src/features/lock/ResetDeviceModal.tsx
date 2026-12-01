@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
-import { Button, Portal } from '@/components/ui';
+import { Button, cn, Portal } from '@/components/ui';
 import { sync } from '@/features/sync/syncEngine';
 import { db } from '@/lib/db';
+import { usePresence } from '@/lib/motion';
 
 export interface ResetDeviceModalProps {
   open: boolean;
@@ -12,14 +13,25 @@ export interface ResetDeviceModalProps {
 }
 
 export function ResetDeviceModal(props: ResetDeviceModalProps) {
-  if (!props.open) return null;
-  return <ResetDeviceModalContent {...props} />;
+  const { mounted, visible, animating } = usePresence(props.open, 154);
+  if (!mounted) return null;
+  return (
+    <ResetDeviceModalContent {...props} visible={visible} animating={animating} />
+  );
+}
+
+interface ResetDeviceModalContentProps extends ResetDeviceModalProps {
+  visible: boolean;
+  animating: boolean;
 }
 
 function ResetDeviceModalContent({
+  open,
   onClose,
   onConfirmReset,
-}: ResetDeviceModalProps) {
+  visible,
+  animating,
+}: ResetDeviceModalContentProps) {
   const [resetting, setResetting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -27,12 +39,13 @@ function ResetDeviceModalContent({
   const pendingCount = useLiveQuery(() => db.outbox.count(), [], 0);
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !resetting) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [resetting, onClose]);
+  }, [open, resetting, onClose]);
 
   const handleSyncNow = async () => {
     if (syncing || resetting) return;
@@ -71,7 +84,11 @@ function ResetDeviceModalContent({
   return (
     <Portal>
     <div
-      className="paisa-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+      data-state={visible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]',
+        !visible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="reset-device-title"
@@ -80,7 +97,9 @@ function ResetDeviceModalContent({
       }}
     >
       <div
-        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1.5rem)] w-full max-w-[400px] overflow-y-auto overscroll-contain rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl"
+        data-state={visible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-dialog-panel max-h-[calc(100dvh-var(--safe-top)-1.5rem)] w-full max-w-[400px] overflow-y-auto overscroll-contain rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">

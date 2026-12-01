@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { prefersReducedMotion } from '@/lib/motion';
 import { useLock } from './LockContext';
 import { LockScreen } from './LockScreen';
 
@@ -23,10 +24,11 @@ export function LockGate({ children }: { children: ReactNode }) {
     if (fadeTimerRef.current !== null) {
       window.clearTimeout(fadeTimerRef.current);
     }
+    const duration = prefersReducedMotion() ? 90 : 220;
     fadeTimerRef.current = window.setTimeout(() => {
       setFadingLock(false);
       fadeTimerRef.current = null;
-    }, 220);
+    }, duration);
   }, [unlock]);
 
   useEffect(() => {

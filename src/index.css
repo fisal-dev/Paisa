@@ -96,9 +96,12 @@
   /* Motion tokens (CSS-only) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --dur-press: 120ms;
-  --dur-small: 180ms;
-  --dur-surface: 240ms;
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
+  --dur-sheet: 280ms;
+  --dur-fast-exit: 105ms;
+  --dur-base-exit: 154ms;
+  --dur-sheet-exit: 196ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -279,15 +282,15 @@
   transition-timing-function: var(--ease-out) !important;
 }
 
-/* Tactile press feedback (120ms, transform only) */
+/* Tactile press feedback (scale 0.97 over --dur-fast, transform only) */
 .paisa-press {
-  transition: transform var(--dur-press) var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 .paisa-press:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
-/* Hover states strictly inside @media (hover: hover) to avoid sticky touch hovers */
+/* Hover states & subtle hover lift strictly inside @media (hover: hover) */
 @media (hover: hover) {
   .paisa-hover-muted:hover {
     background-color: var(--bg-surface-muted);
@@ -298,31 +301,97 @@
   .paisa-hover-expense:hover {
     background-color: var(--expense-soft);
   }
+  .paisa-hover-lift {
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+  .paisa-hover-lift:hover {
+    transform: translateY(-1px);
+  }
+  .paisa-hover-lift:active {
+    transform: scale(0.97);
+  }
 }
 
-/* Interruptible Quick Add bottom sheet (240ms open / 180ms close) */
+/* Interruptible bottom sheets (--dur-sheet open, ~70% --dur-sheet-exit close) */
 .paisa-sheet-backdrop {
   opacity: 0;
-  transition: opacity var(--dur-small) var(--ease-out);
+  transition: opacity var(--dur-sheet-exit) var(--ease-out);
 }
 .paisa-sheet-backdrop[data-state="open"] {
   opacity: 1;
-  transition: opacity var(--dur-surface) var(--ease-out);
+  transition: opacity var(--dur-sheet) var(--ease-out);
 }
 
 .paisa-sheet-panel {
   transform: translateY(100%);
-  transition: transform var(--dur-small) var(--ease-out);
+  transition: transform var(--dur-sheet-exit) var(--ease-out);
 }
 .paisa-sheet-panel[data-state="open"] {
   transform: translateY(0);
-  transition: transform var(--dur-surface) var(--ease-out);
+  transition: transform var(--dur-sheet) var(--ease-out);
 }
 .paisa-sheet-panel[data-animating="true"] {
   will-change: transform;
 }
 
-/* Modals: fade + scale 0.96 -> 1 over 180ms, origin center */
+/* Centered & responsive dialogs with enter + exit via usePresence */
+.paisa-dialog-backdrop {
+  opacity: 0;
+  transition: opacity var(--dur-base-exit) var(--ease-out);
+}
+.paisa-dialog-backdrop[data-state="open"] {
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.paisa-dialog-panel {
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    transform var(--dur-base-exit) var(--ease-out),
+    opacity var(--dur-base-exit) var(--ease-out);
+}
+.paisa-dialog-panel[data-state="open"] {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
+
+/* Mobile bottom-sheet dialog -> desktop centered dialog (e.g. ExportDialog, CategoryFormModal) */
+.paisa-responsive-dialog {
+  transform: translateY(100%);
+  opacity: 0;
+  transition:
+    transform var(--dur-sheet-exit) var(--ease-out),
+    opacity var(--dur-sheet-exit) var(--ease-out);
+}
+.paisa-responsive-dialog[data-state="open"] {
+  transform: translateY(0);
+  opacity: 1;
+  transition:
+    transform var(--dur-sheet) var(--ease-out),
+    opacity var(--dur-sheet) var(--ease-out);
+}
+@media (min-width: 640px) {
+  .paisa-responsive-dialog {
+    transform-origin: center;
+    transform: scale(0.96);
+    transition:
+      transform var(--dur-base-exit) var(--ease-out),
+      opacity var(--dur-base-exit) var(--ease-out);
+  }
+  .paisa-responsive-dialog[data-state="open"] {
+    transform: scale(1);
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      opacity var(--dur-base) var(--ease-out);
+  }
+}
+
+/* Modals using keyframe enter (legacy fallback) */
 @keyframes paisa-fade-in {
   from {
     opacity: 0;
@@ -344,15 +413,15 @@
 }
 
 .paisa-backdrop-in {
-  animation: paisa-fade-in var(--dur-small) var(--ease-out) both;
+  animation: paisa-fade-in var(--dur-base) var(--ease-out) both;
 }
 
 .paisa-modal-in {
   transform-origin: center;
-  animation: paisa-modal-enter var(--dur-small) var(--ease-out) both;
+  animation: paisa-modal-enter var(--dur-base) var(--ease-out) both;
 }
 
-/* Toasts: slide up + fade in, fade out */
+/* Toasts: slide up + fade in */
 @keyframes paisa-toast-enter {
   from {
     opacity: 0;
@@ -365,27 +434,87 @@
 }
 
 .paisa-toast-in {
-  animation: paisa-toast-enter var(--dur-small) var(--ease-out) both;
+  animation: paisa-toast-enter var(--dur-base) var(--ease-out) both;
 }
 
-/* Page switch: fade + move up 6px over 180ms (no exit animation) */
-@keyframes paisa-page-in {
+/* Bottom tab switching: directional 16px slide + crossfade (--dur-base) */
+@keyframes paisa-tab-from-right {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateX(16px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
   }
 }
 
-.paisa-page-enter {
-  animation: paisa-page-in var(--dur-small) var(--ease-out) both;
+@keyframes paisa-tab-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
-/* Month / Year / Setup directional slide (12px + fade, 200ms) */
-@keyframes paisa-slide-from-right {
+.paisa-tab-forward {
+  animation: paisa-tab-from-right var(--dur-base) var(--ease-out) both;
+}
+
+.paisa-tab-backward {
+  animation: paisa-tab-from-left var(--dur-base) var(--ease-out) both;
+}
+
+/* Active tab icon subtle scale pop (0.9 -> 1, --dur-fast) */
+@keyframes paisa-icon-pop {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.paisa-tab-icon-pop {
+  animation: paisa-icon-pop var(--dur-fast) var(--ease-out) both;
+}
+
+/* Month & Year switching: 24px horizontal slide + fade (--dur-base) */
+@keyframes paisa-month-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes paisa-month-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.paisa-slide-next {
+  animation: paisa-month-from-right var(--dur-base) var(--ease-out) both;
+}
+
+.paisa-slide-prev {
+  animation: paisa-month-from-left var(--dur-base) var(--ease-out) both;
+}
+
+/* Month title & Setup step directional slide: 12px + fade (--dur-base) */
+@keyframes paisa-slide-12-right {
   from {
     opacity: 0;
     transform: translateX(12px);
@@ -396,7 +525,7 @@
   }
 }
 
-@keyframes paisa-slide-from-left {
+@keyframes paisa-slide-12-left {
   from {
     opacity: 0;
     transform: translateX(-12px);
@@ -407,17 +536,48 @@
   }
 }
 
-.paisa-slide-next,
+.paisa-title-next,
 .paisa-step-forward {
-  animation: paisa-slide-from-right 200ms var(--ease-out) both;
+  animation: paisa-slide-12-right var(--dur-base) var(--ease-out) both;
 }
 
-.paisa-slide-prev,
+.paisa-title-prev,
 .paisa-step-back {
-  animation: paisa-slide-from-left 200ms var(--ease-out) both;
+  animation: paisa-slide-12-left var(--dur-base) var(--ease-out) both;
 }
 
-/* List row enter (fade + 8px up, staggered 30ms for first 8 rows) */
+/* Segmented toggle list crossfade (8px directional slide, --dur-fast) */
+@keyframes paisa-seg-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes paisa-seg-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.paisa-seg-next {
+  animation: paisa-seg-from-right var(--dur-fast) var(--ease-out) both;
+}
+
+.paisa-seg-prev {
+  animation: paisa-seg-from-left var(--dur-fast) var(--ease-out) both;
+}
+
+/* List row enter (fade + 8px down -> 0, staggered 30ms up to 8 rows) */
 @keyframes paisa-row-in {
   from {
     opacity: 0;
@@ -430,80 +590,53 @@
 }
 
 .paisa-row-enter {
-  animation: paisa-row-in var(--dur-small) var(--ease-out) both;
+  animation: paisa-row-in var(--dur-base) var(--ease-out) both;
   animation-delay: calc(var(--stagger, 0) * 30ms);
 }
 
-/* Deleted row height collapse (1fr -> 0fr + opacity over 180ms) */
-.paisa-row-collapse {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition: grid-template-rows var(--dur-small) var(--ease-out),
-    opacity var(--dur-small) var(--ease-out);
-}
-.paisa-row-collapse[data-collapsing="true"] {
-  grid-template-rows: 0fr;
+/* Deleted row fade out (transform + opacity only; remaining rows shift via FLIP) */
+.paisa-row-exit {
   opacity: 0;
-}
-.paisa-row-collapse > div {
-  overflow: hidden;
-  min-height: 0;
-}
-
-/* Note field show/hide (grid-template-rows 0fr -> 1fr + opacity over 180ms) */
-.paisa-collapse-grid {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows var(--dur-small) var(--ease-out),
-    opacity var(--dur-small) var(--ease-out);
-}
-.paisa-collapse-grid[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-.paisa-collapse-grid > div {
-  overflow: hidden;
-  min-height: 0;
+  transform: scale(0.98);
+  transition:
+    opacity var(--dur-fast-exit) var(--ease-out),
+    transform var(--dur-fast-exit) var(--ease-out);
 }
 
-/* Summary amount & Sync badge cross-fade (150ms) */
-@keyframes paisa-soft-fade {
-  from {
-    opacity: 0.35;
-  }
-  to {
-    opacity: 1;
-  }
+/* Progress bar fill via transform: scaleX() only (never width) */
+.paisa-bar-scale {
+  transform-origin: left center;
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
-.paisa-value-fade {
-  animation: paisa-soft-fade 150ms var(--ease-out) both;
+/* Note field show/hide (opacity + translateY, transform & opacity only) */
+.paisa-note-reveal {
+  animation: paisa-row-in var(--dur-fast) var(--ease-out) both;
 }
 
+/* Sync badge cross-fade (--dur-fast) */
 .paisa-badge-fade {
-  animation: paisa-fade-in 150ms var(--ease-out) both;
+  animation: paisa-fade-in var(--dur-fast) var(--ease-out) both;
 }
 
-/* Sliding segmented pill track */
+/* Sliding segmented pill track (--dur-fast) */
 .paisa-pill-thumb {
-  transition: transform 200ms var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
-/* Bottom tab bar sliding active pill (220ms ease-out) */
+/* Bottom tab bar sliding active pill (--dur-base) */
 .paisa-tab-pill {
-  transition: transform 220ms var(--ease-out);
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
-/* Switch knob slide (160ms) */
+/* Switch knob slide (--dur-fast) */
 .paisa-switch-knob {
-  transition: transform 160ms var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
 /* Category chip fade-in */
 .paisa-chip-fade {
-  animation: paisa-fade-in var(--dur-press) var(--ease-out) both;
+  animation: paisa-fade-in var(--dur-fast) var(--ease-out) both;
 }
 
 /* Wrong PIN shake: ±6px three times over 300ms */
@@ -548,53 +681,83 @@
   animation: paisa-soft-pulse 1.4s var(--ease-in-out) infinite;
 }
 
-/* Lock screen unlock fade-out (200ms) */
-@keyframes paisa-fade-out {
+/* Lock screen unlock fade + slight scale out (1 -> 1.02, opacity -> 0) */
+@keyframes paisa-lock-unlock {
   from {
     opacity: 1;
+    transform: scale(1);
   }
   to {
     opacity: 0;
+    transform: scale(1.02);
   }
 }
 
 .paisa-lock-fade-out {
-  animation: paisa-fade-out 200ms var(--ease-out) forwards;
+  transform-origin: center;
+  animation: paisa-lock-unlock var(--dur-base) var(--ease-out) forwards;
 }
 
-/* Reduced motion: opacity fades only — no movement, shake, pulse, or stagger */
+/* Single global reduced-motion rule: every movement -> instant swap or <= 100ms opacity fade */
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 80ms;
+    --dur-base: 90ms;
+    --dur-sheet: 90ms;
+    --dur-fast-exit: 60ms;
+    --dur-base-exit: 70ms;
+    --dur-sheet-exit: 70ms;
+  }
+
   .paisa-theme-transition,
   .paisa-theme-transition * {
     transition-duration: 0.01ms !important;
   }
 
-  .paisa-press:active {
+  .paisa-press:active,
+  .paisa-hover-lift:hover,
+  .paisa-hover-lift:active {
     transform: none !important;
   }
 
-  .paisa-sheet-panel {
+  .paisa-sheet-panel,
+  .paisa-dialog-panel,
+  .paisa-responsive-dialog {
     transform: none !important;
+    transition: opacity 90ms linear !important;
+  }
+  .paisa-sheet-panel {
     opacity: 0;
-    transition: opacity var(--dur-small) linear !important;
   }
   .paisa-sheet-panel[data-state="open"] {
     opacity: 1;
   }
 
-  .paisa-modal-in,
-  .paisa-toast-in,
-  .paisa-page-enter,
+  .paisa-tab-forward,
+  .paisa-tab-backward,
   .paisa-slide-next,
   .paisa-slide-prev,
+  .paisa-title-next,
+  .paisa-title-prev,
   .paisa-step-forward,
   .paisa-step-back,
-  .paisa-row-enter {
+  .paisa-seg-next,
+  .paisa-seg-prev,
+  .paisa-row-enter,
+  .paisa-note-reveal,
+  .paisa-modal-in,
+  .paisa-toast-in {
     animation-name: paisa-fade-in !important;
-    animation-duration: 150ms !important;
+    animation-duration: 80ms !important;
     animation-delay: 0ms !important;
   }
 
+  .paisa-lock-fade-out {
+    animation: paisa-fade-in 80ms linear reverse forwards !important;
+    transform: none !important;
+  }
+
+  .paisa-tab-icon-pop,
   .animate-paisa-shake,
   .paisa-biometric-pulse {
     animation: none !important;
@@ -603,8 +766,8 @@
   .paisa-pill-thumb,
   .paisa-tab-pill,
   .paisa-switch-knob,
-  .paisa-row-collapse,
-  .paisa-collapse-grid {
+  .paisa-bar-scale,
+  .paisa-row-exit {
     transition-duration: 0.01ms !important;
   }
 }

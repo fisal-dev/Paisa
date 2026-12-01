@@ -7,6 +7,7 @@ import {
   getCategoryColorStyle,
 } from '@/lib/categoryColors';
 import { saveCategoryLocal } from '@/lib/db';
+import { usePresence } from '@/lib/motion';
 import type { Category, EntryType } from '@/lib/types';
 
 interface CategoryFormModalProps {
@@ -21,21 +22,37 @@ interface CategoryFormModalProps {
 }
 
 export function CategoryFormModal(props: CategoryFormModalProps) {
-  if (!props.open) return null;
+  const { mounted, visible, animating } = usePresence(props.open, 196);
+  if (!mounted) return null;
   const formKey = props.editingCategory
     ? `${props.editingCategory.type}:${props.editingCategory.name}`
     : `new:${props.initialType}`;
-  return <CategoryFormModalContent key={formKey} {...props} />;
+  return (
+    <CategoryFormModalContent
+      key={formKey}
+      {...props}
+      visible={visible}
+      animating={animating}
+    />
+  );
+}
+
+interface CategoryFormModalContentProps extends CategoryFormModalProps {
+  visible: boolean;
+  animating: boolean;
 }
 
 function CategoryFormModalContent({
+  open,
   initialType,
   editingCategory,
   existingNames,
   nextOrder,
   onClose,
   onSaved,
-}: CategoryFormModalProps) {
+  visible,
+  animating,
+}: CategoryFormModalContentProps) {
   const isEdit = editingCategory !== null;
 
   const [name, setName] = useState(() => editingCategory?.name ?? '');
@@ -50,12 +67,13 @@ function CategoryFormModalContent({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !saving) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [saving, onClose]);
+  }, [open, saving, onClose]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -98,7 +116,11 @@ function CategoryFormModalContent({
   return (
     <Portal>
     <div
-      className="paisa-backdrop-in fixed inset-0 z-[55] flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+      data-state={visible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-dialog-backdrop fixed inset-0 z-[55] flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4',
+        !visible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="category-modal-title"
@@ -107,7 +129,9 @@ function CategoryFormModalContent({
       }}
     >
       <div
-        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
+        data-state={visible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-responsive-dialog max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
         style={{ paddingBottom: 'max(1.25rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -131,15 +155,20 @@ function CategoryFormModalContent({
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
           {/* Type Toggle (only editable on create so existing entries stay type-consistent) */}
           {!isEdit ? (
-            <div className="inline-flex w-full rounded-xl border border-border-subtle bg-surface-muted p-0.5">
+            <div className="relative grid w-full grid-cols-2 rounded-xl border border-border-subtle bg-surface-muted p-0.5">
+              <div
+                aria-hidden="true"
+                className="paisa-pill-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-lg bg-surface shadow-xs"
+                style={{
+                  transform: type === 'income' ? 'translateX(100%)' : 'translateX(0%)',
+                }}
+              />
               <button
                 type="button"
                 onClick={() => setType('expense')}
                 className={cn(
-                  'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
-                  type === 'expense'
-                    ? 'bg-surface text-expense shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
+                  'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer',
+                  type === 'expense' ? 'text-expense' : 'text-ink-muted hover:text-ink-primary'
                 )}
               >
                 Expense
@@ -148,10 +177,8 @@ function CategoryFormModalContent({
                 type="button"
                 onClick={() => setType('income')}
                 className={cn(
-                  'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
-                  type === 'income'
-                    ? 'bg-surface text-income shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
+                  'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer',
+                  type === 'income' ? 'text-income' : 'text-ink-muted hover:text-ink-primary'
                 )}
               >
                 Income
