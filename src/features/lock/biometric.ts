@@ -1,13 +1,44 @@
+import {
+  base64ToBytes,
+  bytesToBase64,
+  deriveBioKek,
+  exportAndWrapDataKey,
+  randomBytes,
+  unwrapDataKey,
+  zeroBytes,
+  type DataKeyBundle,
+} from '@/lib/crypto';
+import { unlockEncryptedStore } from '@/lib/db';
+
 export const BIOMETRIC_STORAGE_KEY = 'paisa.biometric';
 
-export interface StoredBiometric {
-  credentialId: string;
-  enabledAt: string;
+export interface StoredBiometricV2 {
+  version: 2;
+  credentialId: string; // base64url
+  prfSalt: string; // base64 (32 random bytes)
+  wrappedDKBio: string; // base64
+  wrappedDKBioIv: string; // base64 (12 bytes)
 }
 
 export type BiometricAuthResult =
   | { ok: true }
-  | { ok: false; reason: 'cancelled' | 'not_found' | 'failed' };
+  | { ok: false; reason: 'cancelled' | 'not_found' | 'failed' | 'unsupported' };
+
+export class PrfUnsupportedError extends Error {
+  constructor(message = "Fingerprint unlock isn't supported on this browser.") {
+    super(message);
+    this.name = 'PrfUnsupportedError';
+  }
+}
+
+interface PrfExtensionOutput {
+  prf?: {
+    enabled?: boolean;
+    results?: {
+      first?: ArrayBuffer | ArrayBufferView;
+    };
+  };
+}
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -29,24 +60,46 @@ function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-function randomBytes(length: number): Uint8Array<ArrayBuffer> {
-  const buffer = new ArrayBuffer(length);
-  const bytes = new Uint8Array(buffer);
-  crypto.getRandomValues(bytes);
-  return bytes;
+function extractPrfFirstBytes(credential: PublicKeyCredential): Uint8Array<ArrayBuffer> | null {
+  if (typeof credential.getClientExtensionResults !== 'function') return null;
+  const ext = credential.getClientExtensionResults() as unknown as PrfExtensionOutput | undefined;
+  const first = ext?.prf?.results?.first;
+  if (!first) return null;
+
+  if (first instanceof ArrayBuffer) {
+    return new Uint8Array(first.slice(0));
+  }
+  if (ArrayBuffer.isView(first)) {
+    const copy = new ArrayBuffer(first.byteLength);
+    const out = new Uint8Array(copy);
+    out.set(new Uint8Array(first.buffer, first.byteOffset, first.byteLength));
+    return out;
+  }
+  return null;
 }
 
-export function getStoredBiometric(): StoredBiometric | null {
+export function getStoredBiometric(): StoredBiometricV2 | null {
   try {
     const raw = localStorage.getItem(BIOMETRIC_STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const rec = parsed as Record<string, unknown>;
+    if (rec.version !== 2) return null;
     const credentialId = typeof rec.credentialId === 'string' ? rec.credentialId.trim() : '';
-    const enabledAt = typeof rec.enabledAt === 'string' ? rec.enabledAt : '';
-    if (!credentialId || !enabledAt) return null;
-    return { credentialId, enabledAt };
+    const prfSalt = typeof rec.prfSalt === 'string' ? rec.prfSalt : '';
+    const wrappedDKBio = typeof rec.wrappedDKBio === 'string' ? rec.wrappedDKBio : '';
+    const wrappedDKBioIv = typeof rec.wrappedDKBioIv === 'string' ? rec.wrappedDKBioIv : '';
+    if (!credentialId || !prfSalt || !wrappedDKBio || !wrappedDKBioIv) {
+      return null;
+    }
+    return {
+      version: 2,
+      credentialId,
+      prfSalt,
+      wrappedDKBio,
+      wrappedDKBioIv,
+    };
   } catch {
     return null;
   }
@@ -88,12 +141,14 @@ export function isAndroidBrowser(): boolean {
 }
 
 /**
- * Registers a local platform WebAuthn credential (fingerprint / Face ID / Windows Hello).
- * Stores only `{ credentialId, enabledAt }` in `localStorage['paisa.biometric']`.
- * Nothing is ever sent to the server or Google Sheet.
+ * Enrolls a WebAuthn PRF-backed platform credential while unlocked.
+ * Wraps `DK` with `HKDF(prfOutput, info="paisa-bio-v1")` and stores `wrappedDKBio`.
+ * Refuses to enable if PRF is unsupported (never falls back to a UI-only gate).
  */
-export async function registerBiometricCredential(): Promise<StoredBiometric> {
-  const publicKey: PublicKeyCredentialCreationOptions = {
+export async function registerBiometricPrf(dk: DataKeyBundle): Promise<StoredBiometricV2> {
+  const prfSalt = randomBytes(32);
+
+  const publicKey = {
     challenge: randomBytes(32),
     rp: {
       id: window.location.hostname,
@@ -105,17 +160,24 @@ export async function registerBiometricCredential(): Promise<StoredBiometric> {
       displayName: 'Paisa',
     },
     pubKeyCredParams: [
-      { type: 'public-key', alg: -7 }, // ES256
-      { type: 'public-key', alg: -257 }, // RS256
+      { type: 'public-key' as const, alg: -7 }, // ES256
+      { type: 'public-key' as const, alg: -257 }, // RS256
     ],
     authenticatorSelection: {
-      authenticatorAttachment: 'platform',
-      userVerification: 'required',
-      residentKey: 'preferred',
+      authenticatorAttachment: 'platform' as const,
+      userVerification: 'required' as const,
+      residentKey: 'preferred' as const,
     },
     timeout: 60_000,
-    attestation: 'none',
-  };
+    attestation: 'none' as const,
+    extensions: {
+      prf: {
+        eval: {
+          first: prfSalt,
+        },
+      },
+    },
+  } as PublicKeyCredentialCreationOptions;
 
   const credential = (await navigator.credentials.create({
     publicKey,
@@ -125,9 +187,57 @@ export async function registerBiometricCredential(): Promise<StoredBiometric> {
     throw new Error('Could not create biometric credential.');
   }
 
-  const stored: StoredBiometric = {
+  const ext = credential.getClientExtensionResults?.() as unknown as PrfExtensionOutput | undefined;
+  let prfOutput = extractPrfFirstBytes(credential);
+
+  // Some authenticators report `prf.enabled: true` on create and return `results.first` on get
+  if (!prfOutput && ext?.prf?.enabled) {
+    const assertion = (await navigator.credentials.get({
+      publicKey: {
+        challenge: randomBytes(32),
+        rpId: window.location.hostname,
+        allowCredentials: [
+          {
+            type: 'public-key',
+            id: credential.rawId,
+            transports: ['internal'],
+          },
+        ],
+        userVerification: 'required',
+        timeout: 60_000,
+        extensions: {
+          prf: {
+            eval: {
+              first: prfSalt,
+            },
+          },
+        },
+      } as PublicKeyCredentialRequestOptions,
+    })) as PublicKeyCredential | null;
+
+    if (assertion) {
+      prfOutput = extractPrfFirstBytes(assertion);
+    }
+  }
+
+  if (!prfOutput || prfOutput.byteLength === 0) {
+    throw new PrfUnsupportedError("Fingerprint unlock isn't supported on this browser.");
+  }
+
+  let bioKek: CryptoKey;
+  try {
+    bioKek = await deriveBioKek(prfOutput);
+  } finally {
+    zeroBytes(prfOutput);
+  }
+
+  const wrapped = await exportAndWrapDataKey(dk, bioKek);
+  const stored: StoredBiometricV2 = {
+    version: 2,
     credentialId: bytesToBase64Url(new Uint8Array(credential.rawId)),
-    enabledAt: new Date().toISOString(),
+    prfSalt: bytesToBase64(prfSalt),
+    wrappedDKBio: wrapped.wrapped,
+    wrappedDKBioIv: wrapped.iv,
   };
 
   localStorage.setItem(BIOMETRIC_STORAGE_KEY, JSON.stringify(stored));
@@ -135,19 +245,20 @@ export async function registerBiometricCredential(): Promise<StoredBiometric> {
 }
 
 /**
- * Verifies the user via the stored platform WebAuthn credential.
- * Distinguishes cancel vs missing/deleted credential so the Lock screen can auto-disable
- * cleanly when the OS credential is removed.
+ * Unlocks Paisa offline using WebAuthn PRF -> unwraps `wrappedDKBio` -> unlocks encrypted store.
  */
-export async function verifyBiometricCredential(): Promise<BiometricAuthResult> {
+export async function unlockWithBiometricPrf(): Promise<BiometricAuthResult> {
   const stored = getStoredBiometric();
   if (!stored) {
+    clearBiometricCredential();
     return { ok: false, reason: 'not_found' };
   }
 
   let credentialIdBytes: Uint8Array<ArrayBuffer>;
+  let prfSaltBytes: Uint8Array<ArrayBuffer>;
   try {
     credentialIdBytes = base64UrlToBytes(stored.credentialId);
+    prfSaltBytes = base64ToBytes(stored.prfSalt);
   } catch {
     clearBiometricCredential();
     return { ok: false, reason: 'not_found' };
@@ -169,13 +280,35 @@ export async function verifyBiometricCredential(): Promise<BiometricAuthResult> 
         ],
         userVerification: 'required',
         timeout: 60_000,
-      },
+        extensions: {
+          prf: {
+            eval: {
+              first: prfSaltBytes,
+            },
+          },
+        },
+      } as PublicKeyCredentialRequestOptions,
     })) as PublicKeyCredential | null;
 
-    if (assertion) {
-      return { ok: true };
+    if (!assertion) {
+      return { ok: false, reason: 'cancelled' };
     }
-    return { ok: false, reason: 'cancelled' };
+
+    const prfOutput = extractPrfFirstBytes(assertion);
+    if (!prfOutput || prfOutput.byteLength === 0) {
+      return { ok: false, reason: 'unsupported' };
+    }
+
+    let dk: DataKeyBundle;
+    try {
+      const bioKek = await deriveBioKek(prfOutput);
+      dk = await unwrapDataKey(stored.wrappedDKBio, stored.wrappedDKBioIv, bioKek);
+    } finally {
+      zeroBytes(prfOutput);
+    }
+
+    await unlockEncryptedStore(dk);
+    return { ok: true };
   } catch (err) {
     const elapsedMs = performance.now() - startedAt;
     const name = err instanceof DOMException || err instanceof Error ? err.name : '';
@@ -194,9 +327,6 @@ export async function verifyBiometricCredential(): Promise<BiometricAuthResult> 
     }
 
     if (name === 'NotAllowedError') {
-      // On Chromium / Android / iOS, an immediate rejection (<150ms) when an
-      // allowCredentials entry is missing from the platform authenticator also
-      // surfaces as NotAllowedError without user interaction.
       if (elapsedMs < 150 && !/cancel|abort|timeout/i.test(message)) {
         clearBiometricCredential();
         return { ok: false, reason: 'not_found' };

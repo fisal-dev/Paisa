@@ -56,6 +56,7 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon.svg',
+          'theme-init.js',
           'icons/apple-touch-icon.png',
           'icons/icon-192.png',
           'icons/icon-512.png',
@@ -116,6 +117,10 @@ export default defineConfig(({ mode }) => {
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com)\//,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /\/assets\/(?:exceljs|jspdf|pdf-fonts)-.*\.js$|\/assets\/NotoSans-.*\.ttf$/,
               handler: 'CacheFirst',

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Fingerprint, X } from 'lucide-react';
 import { cn, Portal } from '@/components/ui';
+import { ApiError } from '@/lib/api';
 import { usePresence } from '@/lib/motion';
+import { OfflineAuthError, verifyCurrentPinOnline } from './authFlow';
+import { PrfUnsupportedError } from './biometric';
 import { PinPad } from './PinPad';
-import { verifyPin } from './storage';
 
 export interface ConfirmPinModalProps {
   open: boolean;
@@ -53,8 +55,11 @@ function ConfirmPinModalContent({
     if (busy) return;
     setBusy(true);
     try {
-      const valid = await verifyPin(entered);
-      if (!valid) {
+      await verifyCurrentPinOnline(entered);
+      setError(null);
+      await onVerified();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'WRONG_PIN') {
         setError('Incorrect PIN. Try again.');
         setShaking(true);
         window.setTimeout(() => {
@@ -63,15 +68,14 @@ function ConfirmPinModalContent({
         }, 400);
         return;
       }
-      setError(null);
-      await onVerified();
-    } catch (err) {
       const msg =
-        err instanceof DOMException && err.name === 'NotAllowedError'
-          ? 'Fingerprint setup was cancelled.'
-          : err instanceof Error
-            ? err.message
-            : 'Could not enable fingerprint unlock.';
+        err instanceof PrfUnsupportedError || err instanceof OfflineAuthError || err instanceof ApiError
+          ? err.message
+          : err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'Fingerprint setup was cancelled.'
+            : err instanceof Error
+              ? err.message
+              : 'Could not enable fingerprint unlock.';
       setError(msg);
       setDraft('');
     } finally {

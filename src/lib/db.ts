@@ -1,4 +1,16 @@
+import { useSyncExternalStore } from 'react';
 import Dexie, { type EntityTable } from 'dexie';
+import {
+  clearRuntimeCredentials,
+  setRuntimeCredentials,
+} from './api';
+import {
+  decryptJson,
+  encryptJson,
+  hmacRowKeyHex,
+  type DataKeyBundle,
+} from './crypto';
+import { getDeviceRecord } from './deviceRecord';
 import type {
   Category,
   Entry,
@@ -7,45 +19,343 @@ import type {
   RecurringRule,
 } from './types';
 
-export class PaisaDatabase extends Dexie {
-  entries!: EntityTable<Entry, 'id'>;
-  categories!: EntityTable<Category, 'name'>;
-  recurring!: EntityTable<RecurringRule, 'id'>;
-  outbox!: EntityTable<OutboxRow, 'seq'>;
-  meta!: EntityTable<MetaRecord, 'key'>;
+export const ENCRYPTED_DB_NAME = 'paisa_enc';
+export const LEGACY_DB_NAME = 'paisa';
+export const API_KEY_META_KEY = 'apiKey';
+
+export class LockedError extends Error {
+  constructor(message = 'Paisa is locked. Unlock to access local data.') {
+    super(message);
+    this.name = 'LockedError';
+  }
+}
+
+export interface EncryptedRow {
+  k: string;
+  iv: string;
+  ct: string;
+}
+
+export interface EncryptedOutboxRow {
+  seq?: number;
+  iv: string;
+  ct: string;
+}
+
+/**
+ * Fully encrypted Dexie schema — ZERO secondary indexes, ZERO plaintext metadata.
+ * - `entries`, `recurring`: `k` is the random client ID (`e_...`, `rec_...`).
+ * - `categories`, `meta`: `k` is `HMAC-SHA256(DK, name)` in hex.
+ * - `outbox`: `seq` is auto-increment integer; full payload lives inside `ct`.
+ */
+export class PaisaEncryptedDatabase extends Dexie {
+  entries!: EntityTable<EncryptedRow, 'k'>;
+  categories!: EntityTable<EncryptedRow, 'k'>;
+  recurring!: EntityTable<EncryptedRow, 'k'>;
+  outbox!: EntityTable<EncryptedOutboxRow, 'seq'>;
+  meta!: EntityTable<EncryptedRow, 'k'>;
 
   constructor() {
-    super('paisa');
+    super(ENCRYPTED_DB_NAME);
 
-    this.version(1).stores({
-      entries: 'id, date, type, category, [date+type], updatedAt, deleted',
-      categories: 'name, type, order, archived',
-      recurring: 'id, active, dayOfMonth',
-      outbox: '++seq, table, rowId',
-      meta: 'key',
+    this.version(2).stores({
+      entries: 'k',
+      categories: 'k',
+      recurring: 'k',
+      outbox: '++seq',
+      meta: 'k',
     });
   }
 }
 
-export const db = new PaisaDatabase();
+export const encDb = new PaisaEncryptedDatabase();
 
-type LocalWriteListener = () => void;
-const writeListeners = new Set<LocalWriteListener>();
+/* ============================================================================
+ * In-Memory Decrypted Store (single source of truth while unlocked)
+ * ========================================================================== */
 
-export function subscribeLocalWrites(listener: LocalWriteListener): () => void {
-  writeListeners.add(listener);
-  return () => {
-    writeListeners.delete(listener);
-  };
-}
+let activeKey: DataKeyBundle | null = null;
 
-export function notifyLocalWrite(): void {
-  for (const listener of writeListeners) {
+const entriesMap = new Map<string, Entry>();
+const categoriesMap = new Map<string, Category>();
+const recurringMap = new Map<string, RecurringRule>();
+const outboxMap = new Map<number, OutboxRow>();
+const metaMap = new Map<string, string>();
+
+let entriesSnap: Entry[] = [];
+let categoriesSnap: Category[] = [];
+let recurringSnap: RecurringRule[] = [];
+let outboxSnap: OutboxRow[] = [];
+
+const storeListeners = new Set<() => void>();
+const localWriteListeners = new Set<() => void>();
+
+function emitStoreChange(): void {
+  for (const listener of storeListeners) {
     listener();
   }
 }
 
-/** Creates a collision-free client-side ID from base36 timestamp + random suffix. */
+function rebuildEntriesSnap(): void {
+  entriesSnap = Array.from(entriesMap.values());
+}
+
+function rebuildCategoriesSnap(): void {
+  categoriesSnap = Array.from(categoriesMap.values());
+}
+
+function rebuildRecurringSnap(): void {
+  recurringSnap = Array.from(recurringMap.values());
+}
+
+function rebuildOutboxSnap(): void {
+  outboxSnap = Array.from(outboxMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, row]) => row);
+}
+
+export function subscribeStore(listener: () => void): () => void {
+  storeListeners.add(listener);
+  return () => {
+    storeListeners.delete(listener);
+  };
+}
+
+export function subscribeLocalWrites(listener: () => void): () => void {
+  localWriteListeners.add(listener);
+  return () => {
+    localWriteListeners.delete(listener);
+  };
+}
+
+export function notifyLocalWrite(): void {
+  for (const listener of localWriteListeners) {
+    listener();
+  }
+}
+
+export function isStoreUnlocked(): boolean {
+  return activeKey !== null;
+}
+
+export function getActiveDataKey(): DataKeyBundle {
+  if (!activeKey) {
+    throw new LockedError();
+  }
+  return activeKey;
+}
+
+function assertUnlocked(): DataKeyBundle {
+  if (!activeKey) {
+    throw new LockedError();
+  }
+  return activeKey;
+}
+
+/**
+ * Decrypts all tables from `paisa_enc` into memory once on unlock and hydrates
+ * runtime API credentials (secret key) from encrypted `meta`.
+ */
+export async function unlockEncryptedStore(dk: DataKeyBundle): Promise<void> {
+  await encDb.open();
+  const [rawEntries, rawCategories, rawRecurring, rawOutbox, rawMeta] = await Promise.all([
+    encDb.entries.toArray(),
+    encDb.categories.toArray(),
+    encDb.recurring.toArray(),
+    encDb.outbox.orderBy('seq').toArray(),
+    encDb.meta.toArray(),
+  ]);
+
+  const [decEntries, decCategories, decRecurring, decOutbox, decMeta] = await Promise.all([
+    Promise.all(rawEntries.map((r) => decryptJson<Entry>(dk.aesKey, r.iv, r.ct))),
+    Promise.all(rawCategories.map((r) => decryptJson<Category>(dk.aesKey, r.iv, r.ct))),
+    Promise.all(rawRecurring.map((r) => decryptJson<RecurringRule>(dk.aesKey, r.iv, r.ct))),
+    Promise.all(
+      rawOutbox.map(async (r) => {
+        const parsed = await decryptJson<OutboxRow>(dk.aesKey, r.iv, r.ct);
+        return { ...parsed, seq: r.seq };
+      })
+    ),
+    Promise.all(rawMeta.map((r) => decryptJson<MetaRecord>(dk.aesKey, r.iv, r.ct))),
+  ]);
+
+  entriesMap.clear();
+  for (const e of decEntries) entriesMap.set(e.id, e);
+
+  categoriesMap.clear();
+  for (const c of decCategories) categoriesMap.set(c.name, c);
+
+  recurringMap.clear();
+  for (const r of decRecurring) recurringMap.set(r.id, r);
+
+  outboxMap.clear();
+  for (const o of decOutbox) {
+    if (o.seq !== undefined) outboxMap.set(o.seq, o);
+  }
+
+  metaMap.clear();
+  for (const m of decMeta) metaMap.set(m.key, m.value);
+
+  activeKey = dk;
+  rebuildEntriesSnap();
+  rebuildCategoriesSnap();
+  rebuildRecurringSnap();
+  rebuildOutboxSnap();
+
+  const apiUrl = getDeviceRecord()?.apiUrl ?? '';
+  const apiKey = metaMap.get(API_KEY_META_KEY) ?? '';
+  if (apiUrl && apiKey) {
+    setRuntimeCredentials({ apiUrl, apiKey });
+  }
+
+  emitStoreChange();
+}
+
+/**
+ * Drops `DK`, decrypted API credentials, and every in-memory table immediately on lock.
+ */
+export function lockEncryptedStore(): void {
+  activeKey = null;
+  clearRuntimeCredentials();
+  entriesMap.clear();
+  categoriesMap.clear();
+  recurringMap.clear();
+  outboxMap.clear();
+  metaMap.clear();
+  entriesSnap = [];
+  categoriesSnap = [];
+  recurringSnap = [];
+  outboxSnap = [];
+  emitStoreChange();
+}
+
+/**
+ * Deletes any leftover legacy plaintext IndexedDB databases (`PaisaDB`, `paisa`)
+ * once `paisa_enc` exists and the v1 device record is set. Never touches `paisa_enc`.
+ */
+export async function cleanupLegacyDatabasesIfMigrated(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const record = getDeviceRecord();
+  if (!record || record.version !== 1) return;
+
+  try {
+    const encExists = await Dexie.exists(ENCRYPTED_DB_NAME);
+    if (!encExists) return;
+    for (const legacyName of ['PaisaDB', LEGACY_DB_NAME]) {
+      try {
+        indexedDB.deleteDatabase(legacyName);
+      } catch {
+        // Ignore deletion errors
+      }
+    }
+  } catch {
+    // Ignore errors
+  }
+}
+
+/**
+ * Deletes both encrypted and legacy IndexedDB databases (used on Reset Device).
+ */
+export async function deleteAllLocalDatabases(): Promise<void> {
+  lockEncryptedStore();
+  encDb.close();
+  await Promise.all([
+    Dexie.delete(ENCRYPTED_DB_NAME).catch(() => undefined),
+    Dexie.delete(LEGACY_DB_NAME).catch(() => undefined),
+    Dexie.delete('PaisaDB').catch(() => undefined),
+  ]);
+}
+
+/**
+ * Plaintext row count of the encrypted outbox store (safe to call while locked
+ * for the Reset Device unsynced-changes warning).
+ */
+export async function getRawOutboxCount(): Promise<number> {
+  try {
+    await encDb.open();
+    return await encDb.outbox.count();
+  } catch {
+    return 0;
+  }
+}
+
+/* ============================================================================
+ * In-Memory Read Helpers & React Hooks (throw LockedError when locked)
+ * ========================================================================== */
+
+export function getAllEntries(): Entry[] {
+  assertUnlocked();
+  return entriesSnap;
+}
+
+export function getEntryById(id: string): Entry | undefined {
+  assertUnlocked();
+  return entriesMap.get(id);
+}
+
+export function getAllCategories(): Category[] {
+  assertUnlocked();
+  return categoriesSnap;
+}
+
+export function getCategoryByName(name: string): Category | undefined {
+  assertUnlocked();
+  return categoriesMap.get(name);
+}
+
+export function getAllRecurring(): RecurringRule[] {
+  assertUnlocked();
+  return recurringSnap;
+}
+
+export function getRecurringById(id: string): RecurringRule | undefined {
+  assertUnlocked();
+  return recurringMap.get(id);
+}
+
+export function getAllOutbox(): OutboxRow[] {
+  assertUnlocked();
+  return outboxSnap;
+}
+
+export function getOutboxCount(): number {
+  assertUnlocked();
+  return outboxSnap.length;
+}
+
+export function getMeta(key: string): string | undefined {
+  assertUnlocked();
+  return metaMap.get(key);
+}
+
+export function useEntries(): Entry[] {
+  return useSyncExternalStore(subscribeStore, getAllEntries, getAllEntries);
+}
+
+export function useCategories(): Category[] {
+  return useSyncExternalStore(subscribeStore, getAllCategories, getAllCategories);
+}
+
+export function useRecurring(): RecurringRule[] {
+  return useSyncExternalStore(subscribeStore, getAllRecurring, getAllRecurring);
+}
+
+export function useOutboxCount(): number {
+  return useSyncExternalStore(subscribeStore, getOutboxCount, getOutboxCount);
+}
+
+export function useMetaValue(key: string): string | undefined {
+  return useSyncExternalStore(
+    subscribeStore,
+    () => getMeta(key),
+    () => getMeta(key)
+  );
+}
+
+/* ============================================================================
+ * ID Generators
+ * ========================================================================== */
+
 export function generateId(prefix = 'e'): string {
   const ts = Date.now().toString(36);
   const rand = Math.random().toString(36).slice(2, 6);
@@ -58,6 +368,38 @@ export function createEntryId(): string {
 
 export function createRecurringId(): string {
   return generateId('rec');
+}
+
+/* ============================================================================
+ * Encrypted Write Helpers (encrypt BEFORE transaction, update memory + Dexie)
+ * ========================================================================== */
+
+export async function setMeta(key: string, value: string): Promise<void> {
+  const dk = assertUnlocked();
+  const [k, enc] = await Promise.all([
+    hmacRowKeyHex(dk.hmacKey, key),
+    encryptJson(dk.aesKey, { key, value } satisfies MetaRecord),
+  ]);
+  await encDb.meta.put({ k, ...enc });
+  metaMap.set(key, value);
+  emitStoreChange();
+}
+
+export async function storeEncryptedApiKey(
+  dk: DataKeyBundle,
+  apiUrl: string,
+  apiKey: string
+): Promise<void> {
+  const trimmedKey = apiKey.trim();
+  const [k, enc] = await Promise.all([
+    hmacRowKeyHex(dk.hmacKey, API_KEY_META_KEY),
+    encryptJson(dk.aesKey, { key: API_KEY_META_KEY, value: trimmedKey } satisfies MetaRecord),
+  ]);
+  await encDb.open();
+  await encDb.meta.put({ k, ...enc });
+  metaMap.set(API_KEY_META_KEY, trimmedKey);
+  setRuntimeCredentials({ apiUrl: apiUrl.trim(), apiKey: trimmedKey });
+  emitStoreChange();
 }
 
 export interface SaveEntryInput {
@@ -73,106 +415,134 @@ export interface SaveEntryInput {
   deleted?: boolean;
 }
 
-/** Writes an entry locally to Dexie and queues an outbox row atomically. */
 export async function saveEntryLocal(input: SaveEntryInput): Promise<Entry> {
+  const dk = assertUnlocked();
   const nowIso = new Date().toISOString();
   const id = input.id?.trim() || createEntryId();
+  const existing = entriesMap.get(id);
 
-  const saved = await db.transaction('rw', [db.entries, db.outbox], async () => {
-    const existing = await db.entries.get(id);
-    const entry: Entry = {
-      id,
-      date: input.date,
-      type: input.type,
-      category: input.category.trim(),
-      item: input.item.trim(),
-      amount: Math.round(Math.abs(input.amount)),
-      note: (input.note ?? '').trim(),
-      recurringId: input.recurringId ?? existing?.recurringId ?? '',
-      createdAt: input.createdAt ?? existing?.createdAt ?? nowIso,
-      updatedAt: nowIso,
-      deleted: input.deleted ?? false,
-    };
+  const entry: Entry = {
+    id,
+    date: input.date,
+    type: input.type,
+    category: input.category.trim(),
+    item: input.item.trim(),
+    amount: Math.round(Math.abs(input.amount)),
+    note: (input.note ?? '').trim(),
+    recurringId: input.recurringId ?? existing?.recurringId ?? '',
+    createdAt: input.createdAt ?? existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    deleted: input.deleted ?? false,
+  };
 
-    await db.entries.put(entry);
-    await db.outbox.add({
-      table: 'entries',
-      rowId: entry.id,
-      updatedAt: nowIso,
-    });
-    return entry;
+  const outboxItem: OutboxRow = {
+    table: 'entries',
+    rowId: entry.id,
+    updatedAt: nowIso,
+  };
+
+  const [encEntry, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, entry),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction('rw', [encDb.entries, encDb.outbox], async () => {
+    await encDb.entries.put({ k: entry.id, ...encEntry });
+    return encDb.outbox.add(encOutbox);
   });
 
+  entriesMap.set(entry.id, entry);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildEntriesSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
   notifyLocalWrite();
-  return saved;
+  return entry;
 }
 
-/** Soft-deletes an entry locally (`deleted = true`) and queues an outbox row. */
 export async function softDeleteEntryLocal(id: string): Promise<Entry | null> {
+  const dk = assertUnlocked();
+  const existing = entriesMap.get(id);
+  if (!existing) return null;
+
   const nowIso = new Date().toISOString();
+  const updated: Entry = {
+    ...existing,
+    deleted: true,
+    updatedAt: nowIso,
+  };
+  const outboxItem: OutboxRow = {
+    table: 'entries',
+    rowId: updated.id,
+    updatedAt: nowIso,
+  };
 
-  const deletedEntry = await db.transaction('rw', [db.entries, db.outbox], async () => {
-    const existing = await db.entries.get(id);
-    if (!existing) return null;
+  const [encEntry, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, updated),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
 
-    const updated: Entry = {
-      ...existing,
-      deleted: true,
-      updatedAt: nowIso,
-    };
-    await db.entries.put(updated);
-    await db.outbox.add({
-      table: 'entries',
-      rowId: updated.id,
-      updatedAt: nowIso,
-    });
-    return updated;
+  const seq = await encDb.transaction('rw', [encDb.entries, encDb.outbox], async () => {
+    await encDb.entries.put({ k: updated.id, ...encEntry });
+    return encDb.outbox.add(encOutbox);
   });
 
-  if (deletedEntry) {
-    notifyLocalWrite();
+  entriesMap.set(updated.id, updated);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
   }
-  return deletedEntry;
+  rebuildEntriesSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return updated;
 }
 
-/** Restores a soft-deleted entry (`deleted = false`) — used for 5s Undo toast. */
 export async function restoreEntryLocal(id: string): Promise<Entry | null> {
+  const dk = assertUnlocked();
+  const existing = entriesMap.get(id);
+  if (!existing) return null;
+
   const nowIso = new Date().toISOString();
+  const updated: Entry = {
+    ...existing,
+    deleted: false,
+    updatedAt: nowIso,
+  };
+  const outboxItem: OutboxRow = {
+    table: 'entries',
+    rowId: updated.id,
+    updatedAt: nowIso,
+  };
 
-  const restored = await db.transaction('rw', [db.entries, db.outbox], async () => {
-    const existing = await db.entries.get(id);
-    if (!existing) return null;
+  const [encEntry, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, updated),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
 
-    const updated: Entry = {
-      ...existing,
-      deleted: false,
-      updatedAt: nowIso,
-    };
-    await db.entries.put(updated);
-    await db.outbox.add({
-      table: 'entries',
-      rowId: updated.id,
-      updatedAt: nowIso,
-    });
-    return updated;
+  const seq = await encDb.transaction('rw', [encDb.entries, encDb.outbox], async () => {
+    await encDb.entries.put({ k: updated.id, ...encEntry });
+    return encDb.outbox.add(encOutbox);
   });
 
-  if (restored) {
-    notifyLocalWrite();
+  entriesMap.set(updated.id, updated);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
   }
-  return restored;
+  rebuildEntriesSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return updated;
 }
 
-/**
- * Saves (or renames) a category locally and queues outbox rows.
- * When renaming (`prevName` differs from `category.name`), also relabels every
- * matching entry (same category & type) and matching recurring rule in the same
- * transaction, updating `updatedAt` and queueing an outbox row for each.
- */
 export async function saveCategoryLocal(
   category: Category,
   prevName?: string
 ): Promise<Category> {
+  const dk = assertUnlocked();
   const nowIso = new Date().toISOString();
   const normalized: Category = {
     name: category.name.trim(),
@@ -185,89 +555,140 @@ export async function saveCategoryLocal(
   const trimmedPrev = prevName?.trim() ?? '';
   const isRename = trimmedPrev !== '' && trimmedPrev !== normalized.name;
 
-  await db.transaction(
+  const relabeledEntries: Entry[] = isRename
+    ? entriesSnap
+        .filter((e) => e.category === trimmedPrev && e.type === normalized.type)
+        .map((e) => ({ ...e, category: normalized.name, updatedAt: nowIso }))
+    : [];
+
+  const relabeledRules: RecurringRule[] = isRename
+    ? recurringSnap
+        .filter((r) => r.category === trimmedPrev && r.type === normalized.type)
+        .map((r) => ({ ...r, category: normalized.name }))
+    : [];
+
+  const outboxItems: OutboxRow[] = [
+    ...relabeledEntries.map((e): OutboxRow => ({
+      table: 'entries',
+      rowId: e.id,
+      updatedAt: nowIso,
+    })),
+    ...relabeledRules.map((r): OutboxRow => ({
+      table: 'recurring',
+      rowId: r.id,
+      updatedAt: nowIso,
+    })),
+    {
+      table: 'categories',
+      rowId: normalized.name,
+      updatedAt: nowIso,
+      ...(isRename ? { prevName: trimmedPrev } : {}),
+    },
+  ];
+
+  const [
+    prevCatKey,
+    newCatKey,
+    encCat,
+    encEntries,
+    encRules,
+    encOutboxes,
+  ] = await Promise.all([
+    isRename ? hmacRowKeyHex(dk.hmacKey, trimmedPrev) : Promise.resolve(null),
+    hmacRowKeyHex(dk.hmacKey, normalized.name),
+    encryptJson(dk.aesKey, normalized),
+    Promise.all(
+      relabeledEntries.map(async (e) => ({ k: e.id, ...(await encryptJson(dk.aesKey, e)) }))
+    ),
+    Promise.all(
+      relabeledRules.map(async (r) => ({ k: r.id, ...(await encryptJson(dk.aesKey, r)) }))
+    ),
+    Promise.all(outboxItems.map((o) => encryptJson(dk.aesKey, o))),
+  ]);
+
+  const seqs = await encDb.transaction(
     'rw',
-    [db.categories, db.entries, db.recurring, db.outbox],
+    [encDb.categories, encDb.entries, encDb.recurring, encDb.outbox],
     async () => {
-      if (isRename) {
-        await db.categories.delete(trimmedPrev);
-
-        const matchingEntries = (
-          await db.entries.where('category').equals(trimmedPrev).toArray()
-        ).filter((entry) => entry.type === normalized.type);
-
-        if (matchingEntries.length > 0) {
-          const relabeledEntries: Entry[] = matchingEntries.map((entry) => ({
-            ...entry,
-            category: normalized.name,
-            updatedAt: nowIso,
-          }));
-          await db.entries.bulkPut(relabeledEntries);
-          await db.outbox.bulkAdd(
-            relabeledEntries.map((entry) => ({
-              table: 'entries' as const,
-              rowId: entry.id,
-              updatedAt: nowIso,
-            }))
-          );
-        }
-
-        const matchingRecurring = (await db.recurring.toArray()).filter(
-          (rule) => rule.category === trimmedPrev && rule.type === normalized.type
-        );
-        if (matchingRecurring.length > 0) {
-          const relabeledRules: RecurringRule[] = matchingRecurring.map((rule) => ({
-            ...rule,
-            category: normalized.name,
-          }));
-          await db.recurring.bulkPut(relabeledRules);
-          await db.outbox.bulkAdd(
-            relabeledRules.map((rule) => ({
-              table: 'recurring' as const,
-              rowId: rule.id,
-              updatedAt: nowIso,
-            }))
-          );
-        }
+      if (prevCatKey) {
+        await encDb.categories.delete(prevCatKey);
       }
-
-      await db.categories.put(normalized);
-      await db.outbox.add({
-        table: 'categories',
-        rowId: normalized.name,
-        updatedAt: nowIso,
-        ...(isRename ? { prevName: trimmedPrev } : {}),
-      });
+      if (encEntries.length > 0) {
+        await encDb.entries.bulkPut(encEntries);
+      }
+      if (encRules.length > 0) {
+        await encDb.recurring.bulkPut(encRules);
+      }
+      await encDb.categories.put({ k: newCatKey, ...encCat });
+      return encDb.outbox.bulkAdd(encOutboxes, { allKeys: true });
     }
   );
 
+  if (isRename) {
+    categoriesMap.delete(trimmedPrev);
+  }
+  categoriesMap.set(normalized.name, normalized);
+  for (const e of relabeledEntries) entriesMap.set(e.id, e);
+  for (const r of relabeledRules) recurringMap.set(r.id, r);
+  seqs.forEach((seq, idx) => {
+    const item = outboxItems[idx];
+    if (typeof seq === 'number' && item) {
+      outboxMap.set(seq, { ...item, seq });
+    }
+  });
+
+  rebuildCategoriesSnap();
+  if (relabeledEntries.length > 0) rebuildEntriesSnap();
+  if (relabeledRules.length > 0) rebuildRecurringSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
   notifyLocalWrite();
   return normalized;
 }
 
-/** Updates the order of multiple categories atomically and queues outbox rows. */
 export async function reorderCategoriesLocal(categories: readonly Category[]): Promise<void> {
   if (categories.length === 0) return;
+  const dk = assertUnlocked();
   const nowIso = new Date().toISOString();
 
-  await db.transaction('rw', [db.categories, db.outbox], async () => {
-    await db.categories.bulkPut([...categories]);
-    await db.outbox.bulkAdd(
-      categories.map((cat) => ({
-        table: 'categories' as const,
-        rowId: cat.name,
-        updatedAt: nowIso,
+  const outboxItems: OutboxRow[] = categories.map((cat) => ({
+    table: 'categories',
+    rowId: cat.name,
+    updatedAt: nowIso,
+  }));
+
+  const [encCats, encOutboxes] = await Promise.all([
+    Promise.all(
+      categories.map(async (cat) => ({
+        k: await hmacRowKeyHex(dk.hmacKey, cat.name),
+        ...(await encryptJson(dk.aesKey, cat)),
       }))
-    );
+    ),
+    Promise.all(outboxItems.map((o) => encryptJson(dk.aesKey, o))),
+  ]);
+
+  const seqs = await encDb.transaction('rw', [encDb.categories, encDb.outbox], async () => {
+    await encDb.categories.bulkPut(encCats);
+    return encDb.outbox.bulkAdd(encOutboxes, { allKeys: true });
   });
 
+  for (const cat of categories) categoriesMap.set(cat.name, cat);
+  seqs.forEach((seq, idx) => {
+    const item = outboxItems[idx];
+    if (typeof seq === 'number' && item) {
+      outboxMap.set(seq, { ...item, seq });
+    }
+  });
+  rebuildCategoriesSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
   notifyLocalWrite();
 }
 
-/** Saves a recurring rule locally and queues an outbox row. */
 export async function saveRecurringRuleLocal(
   input: Omit<RecurringRule, 'id'> & { id?: string }
 ): Promise<RecurringRule> {
+  const dk = assertUnlocked();
   const nowIso = new Date().toISOString();
   const rule: RecurringRule = {
     id: input.id?.trim() || createRecurringId(),
@@ -282,15 +703,188 @@ export async function saveRecurringRuleLocal(
     lastGenerated: input.lastGenerated.trim(),
   };
 
-  await db.transaction('rw', [db.recurring, db.outbox], async () => {
-    await db.recurring.put(rule);
-    await db.outbox.add({
-      table: 'recurring',
-      rowId: rule.id,
-      updatedAt: nowIso,
-    });
+  const outboxItem: OutboxRow = {
+    table: 'recurring',
+    rowId: rule.id,
+    updatedAt: nowIso,
+  };
+
+  const [encRule, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, rule),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction('rw', [encDb.recurring, encDb.outbox], async () => {
+    await encDb.recurring.put({ k: rule.id, ...encRule });
+    return encDb.outbox.add(encOutbox);
   });
 
+  recurringMap.set(rule.id, rule);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildRecurringSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
   notifyLocalWrite();
   return rule;
+}
+
+/**
+ * Removes flushed outbox rows by sequence number (called after batchUpsert succeeds).
+ */
+export async function deleteOutboxSeqs(seqs: readonly number[]): Promise<void> {
+  assertUnlocked();
+  if (seqs.length === 0) return;
+  await encDb.outbox.bulkDelete([...seqs]);
+  for (const seq of seqs) outboxMap.delete(seq);
+  rebuildOutboxSnap();
+  emitStoreChange();
+}
+
+/**
+ * Applies pulled data from the server into encrypted Dexie + in-memory store atomically.
+ */
+export async function applyPulledData(params: {
+  entriesToPut: readonly Entry[];
+  categoriesToReplace: readonly Category[] | null;
+  recurringToReplace: readonly RecurringRule[] | null;
+  metaUpdates: readonly MetaRecord[];
+}): Promise<void> {
+  const dk = assertUnlocked();
+
+  const [encEntries, encCats, encRules, encMetas] = await Promise.all([
+    Promise.all(
+      params.entriesToPut.map(async (e) => ({
+        k: e.id,
+        ...(await encryptJson(dk.aesKey, e)),
+      }))
+    ),
+    params.categoriesToReplace
+      ? Promise.all(
+          params.categoriesToReplace.map(async (c) => ({
+            k: await hmacRowKeyHex(dk.hmacKey, c.name),
+            ...(await encryptJson(dk.aesKey, c)),
+          }))
+        )
+      : Promise.resolve(null),
+    params.recurringToReplace
+      ? Promise.all(
+          params.recurringToReplace.map(async (r) => ({
+            k: r.id,
+            ...(await encryptJson(dk.aesKey, r)),
+          }))
+        )
+      : Promise.resolve(null),
+    Promise.all(
+      params.metaUpdates.map(async (m) => ({
+        k: await hmacRowKeyHex(dk.hmacKey, m.key),
+        ...(await encryptJson(dk.aesKey, m)),
+      }))
+    ),
+  ]);
+
+  await encDb.transaction(
+    'rw',
+    [encDb.entries, encDb.categories, encDb.recurring, encDb.meta],
+    async () => {
+      if (encEntries.length > 0) {
+        await encDb.entries.bulkPut(encEntries);
+      }
+      if (encCats) {
+        await encDb.categories.clear();
+        if (encCats.length > 0) {
+          await encDb.categories.bulkPut(encCats);
+        }
+      }
+      if (encRules) {
+        await encDb.recurring.clear();
+        if (encRules.length > 0) {
+          await encDb.recurring.bulkPut(encRules);
+        }
+      }
+      if (encMetas.length > 0) {
+        await encDb.meta.bulkPut(encMetas);
+      }
+    }
+  );
+
+  for (const e of params.entriesToPut) entriesMap.set(e.id, e);
+  if (params.categoriesToReplace) {
+    categoriesMap.clear();
+    for (const c of params.categoriesToReplace) categoriesMap.set(c.name, c);
+  }
+  if (params.recurringToReplace) {
+    recurringMap.clear();
+    for (const r of params.recurringToReplace) recurringMap.set(r.id, r);
+  }
+  for (const m of params.metaUpdates) metaMap.set(m.key, m.value);
+
+  if (params.entriesToPut.length > 0) rebuildEntriesSnap();
+  if (params.categoriesToReplace) rebuildCategoriesSnap();
+  if (params.recurringToReplace) rebuildRecurringSnap();
+  emitStoreChange();
+}
+
+/**
+ * Bulk-encrypts and writes a full v0 plaintext dataset into `paisa_enc` inside one
+ * Dexie transaction (used by v0 -> v1 migration in §6).
+ */
+export async function writeEncryptedMigrationSnapshot(
+  dk: DataKeyBundle,
+  snapshot: {
+    entries: readonly Entry[];
+    categories: readonly Category[];
+    recurring: readonly RecurringRule[];
+    outbox: readonly OutboxRow[];
+    meta: readonly MetaRecord[];
+  }
+): Promise<void> {
+  const [encEntries, encCats, encRules, encOutbox, encMeta] = await Promise.all([
+    Promise.all(
+      snapshot.entries.map(async (e) => ({
+        k: e.id,
+        ...(await encryptJson(dk.aesKey, e)),
+      }))
+    ),
+    Promise.all(
+      snapshot.categories.map(async (c) => ({
+        k: await hmacRowKeyHex(dk.hmacKey, c.name),
+        ...(await encryptJson(dk.aesKey, c)),
+      }))
+    ),
+    Promise.all(
+      snapshot.recurring.map(async (r) => ({
+        k: r.id,
+        ...(await encryptJson(dk.aesKey, r)),
+      }))
+    ),
+    Promise.all(snapshot.outbox.map((o) => encryptJson(dk.aesKey, o))),
+    Promise.all(
+      snapshot.meta.map(async (m) => ({
+        k: await hmacRowKeyHex(dk.hmacKey, m.key),
+        ...(await encryptJson(dk.aesKey, m)),
+      }))
+    ),
+  ]);
+
+  await encDb.open();
+  await encDb.transaction(
+    'rw',
+    [encDb.entries, encDb.categories, encDb.recurring, encDb.outbox, encDb.meta],
+    async () => {
+      await Promise.all([
+        encDb.entries.clear(),
+        encDb.categories.clear(),
+        encDb.recurring.clear(),
+        encDb.outbox.clear(),
+        encDb.meta.clear(),
+      ]);
+      if (encEntries.length > 0) await encDb.entries.bulkPut(encEntries);
+      if (encCats.length > 0) await encDb.categories.bulkPut(encCats);
+      if (encRules.length > 0) await encDb.recurring.bulkPut(encRules);
+      if (encOutbox.length > 0) await encDb.outbox.bulkAdd(encOutbox);
+      if (encMeta.length > 0) await encDb.meta.bulkPut(encMeta);
+    }
+  );
 }

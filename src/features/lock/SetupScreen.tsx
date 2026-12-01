@@ -12,10 +12,16 @@ import {
 } from 'lucide-react';
 import { Button, Card } from '@/components/ui';
 import { SyncBadge } from '@/features/sync/SyncBadge';
-import { api, ApiError, saveStoredCredentials, type ApiCredentials } from '@/lib/api';
-import { isPlatformBiometricAvailable, registerBiometricCredential } from './biometric';
+import { sync } from '@/features/sync/syncEngine';
+import { api, ApiError, type ApiCredentials } from '@/lib/api';
+import { getActiveDataKey } from '@/lib/db';
+import { setupEncryptedDevice } from './authFlow';
+import {
+  isPlatformBiometricAvailable,
+  PrfUnsupportedError,
+  registerBiometricPrf,
+} from './biometric';
 import { PinPad } from './PinPad';
-import { clearLockoutState, savePin } from './storage';
 
 export interface SetupScreenProps {
   onSetupComplete: () => void;
@@ -43,6 +49,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
   const [testing, setTesting] = useState(false);
   const [credError, setCredError] = useState<string | null>(null);
   const [verifiedCreds, setVerifiedCreds] = useState<ApiCredentials | null>(null);
+  const [verifiedWeakKey, setVerifiedWeakKey] = useState(false);
 
   const [firstPin, setFirstPin] = useState('');
   const [pinDraft, setPinDraft] = useState('');
@@ -98,8 +105,9 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     setTesting(true);
     try {
       const candidate: ApiCredentials = { apiUrl: trimmedUrl, apiKey: trimmedKey };
-      await api.ping(candidate);
+      const res = await api.verifyKey(candidate);
       setVerifiedCreds(candidate);
+      setVerifiedWeakKey(Boolean(res.data.weakKey));
       setPinDraft('');
       setFirstPin('');
       setPinError(null);
@@ -137,9 +145,9 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
 
     setSaving(true);
     try {
-      saveStoredCredentials(verifiedCreds);
-      await savePin(pin);
-      clearLockoutState();
+      await setupEncryptedDevice(verifiedCreds, pin, verifiedWeakKey);
+      // Pull initial data right after registering device
+      await sync().catch(() => undefined);
       const canBiometric = await isPlatformBiometricAvailable();
       if (canBiometric) {
         setBiometricError(null);
@@ -147,8 +155,12 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
       } else {
         onSetupComplete();
       }
-    } catch {
-      triggerPinShake('Could not save PIN on this device. Please retry.');
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Could not register this device. Check your connection and try again.';
+      triggerPinShake(msg);
     } finally {
       setSaving(false);
     }
@@ -159,13 +171,15 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     setEnablingBiometric(true);
     setBiometricError(null);
     try {
-      await registerBiometricCredential();
+      await registerBiometricPrf(getActiveDataKey());
       onSetupComplete();
     } catch (err) {
       const msg =
-        err instanceof DOMException && err.name === 'NotAllowedError'
-          ? 'Fingerprint setup was cancelled. You can enable it anytime in Settings.'
-          : 'Could not enable fingerprint right now. You can turn it on later in Settings.';
+        err instanceof PrfUnsupportedError
+          ? err.message
+          : err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'Fingerprint setup was cancelled. You can enable it anytime in Settings.'
+            : 'Could not enable fingerprint right now. You can turn it on later in Settings.';
       setBiometricError(msg);
     } finally {
       setEnablingBiometric(false);

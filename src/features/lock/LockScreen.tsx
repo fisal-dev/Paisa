@@ -1,25 +1,38 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Fingerprint, Lock, RotateCcw } from 'lucide-react';
-import { cn } from '@/components/ui';
-import {
-  isAndroidBrowser,
-  isBiometricEnabled,
-  isPlatformBiometricAvailable,
-  verifyBiometricCredential,
-} from './biometric';
+import { Fingerprint, Lock, RotateCcw, WifiOff } from 'lucide-react';
+import { Button, cn } from '@/components/ui';
+import { api, ApiError } from '@/lib/api';
+import type { UnlockOptions } from './LockContext';
 import { PinPad } from './PinPad';
-import {
-  clearLockoutState,
-  getLockoutState,
-  LOCK_MAX_ATTEMPTS,
-  recordFailedPinAttempt,
-  verifyPin,
-} from './storage';
+import { isLegacyV0Device } from './storage';
 
 const ResetDeviceModal = lazy(() => import('./ResetDeviceModal'));
+const WARM_DEBOUNCE_MS = 60_000;
+const SLOW_UNLOCK_MS = 4_000;
+
+let lastWarmSentAt = 0;
+
+function fireWarmIfNeeded(): void {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const now = Date.now();
+  if (now - lastWarmSentAt < WARM_DEBOUNCE_MS) return;
+  lastWarmSentAt = now;
+  void api.warm().catch(() => undefined);
+}
+
+function hasStoredBiometricV2(): boolean {
+  try {
+    const raw = localStorage.getItem('paisa.biometric');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { version?: number; credentialId?: string };
+    return parsed?.version === 2 && Boolean(parsed.credentialId);
+  } catch {
+    return false;
+  }
+}
 
 export interface LockScreenProps {
-  onUnlock: () => void;
+  onUnlock: (options?: UnlockOptions) => void;
   onResetDevice: () => Promise<void>;
   exiting?: boolean;
 }
@@ -38,50 +51,81 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
   const [pin, setPin] = useState('');
   const [shaking, setShaking] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [slowUnlock, setSlowUnlock] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deviceLocked, setDeviceLocked] = useState(false);
+  const [retryUntilMs, setRetryUntilMs] = useState<number>(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [resetOpen, setResetOpen] = useState(false);
 
+  const [online, setOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const legacyV0 = isLegacyV0Device();
+
   const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const [biometricEnabled, setBiometricEnabled] = useState(() => isBiometricEnabled());
+  const [biometricEnabled, setBiometricEnabled] = useState(
+    () => !legacyV0 && hasStoredBiometricV2()
+  );
   const [biometricWaiting, setBiometricWaiting] = useState(false);
   const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
   const autoPromptedRef = useRef(false);
 
-  const [lockout, setLockout] = useState(() => getLockoutState());
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!exiting) {
+      fireWarmIfNeeded();
+    }
 
-  const remainingSeconds =
-    lockout.lockedUntil !== null
-      ? Math.max(0, Math.ceil((lockout.lockedUntil - nowMs) / 1000))
-      : 0;
-  const isLockedOut = remainingSeconds > 0;
+    const onOnline = () => {
+      setOnline(true);
+      setError((prev) =>
+        prev && /internet|offline|network/i.test(prev) ? null : prev
+      );
+      if (!exiting) fireWarmIfNeeded();
+    };
+    const onOffline = () => setOnline(false);
+    const onVisibilityChange = () => {
+      if (!exiting && document.visibilityState === 'visible') {
+        fireWarmIfNeeded();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [exiting]);
+
+  const retrySeconds =
+    retryUntilMs > nowMs ? Math.ceil((retryUntilMs - nowMs) / 1000) : 0;
+  const inCooldown = retrySeconds > 0;
 
   useEffect(() => {
-    if (lockout.lockedUntil === null) return;
-
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      if (lockout.lockedUntil !== null && now >= lockout.lockedUntil) {
-        clearLockoutState();
-        setLockout({ failedAttempts: 0, lockedUntil: null });
-        setError(null);
+    if (retryUntilMs <= Date.now()) return;
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      if (t >= retryUntilMs) {
+        setRetryUntilMs(0);
       }
     }, 250);
-
-    return () => window.clearInterval(timer);
-  }, [lockout.lockedUntil]);
+    return () => window.clearInterval(id);
+  }, [retryUntilMs]);
 
   const handleBiometricUnlock = useCallback(async () => {
-    if (exiting || isLockedOut || biometricWaiting || checking || !isBiometricEnabled()) {
+    if (exiting || deviceLocked || biometricWaiting || checking || !hasStoredBiometricV2()) {
       return;
     }
 
     setBiometricWaiting(true);
     try {
-      const result = await verifyBiometricCredential();
+      const { unlockWithBiometricPrf } = await import('./biometric');
+      const result = await unlockWithBiometricPrf();
       if (result.ok) {
-        clearLockoutState();
         setPin('');
         setError(null);
         onUnlock();
@@ -91,22 +135,23 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
       if (result.reason === 'not_found') {
         setBiometricEnabled(false);
         setBiometricNotice('Fingerprint turned off — use PIN');
+      } else if (result.reason === 'unsupported') {
+        setBiometricNotice("Fingerprint unlock isn't supported on this browser.");
       }
-      // Cancelled or failed: stay silently on the PIN pad; never count toward PIN lockout.
     } finally {
       setBiometricWaiting(false);
     }
-  }, [exiting, isLockedOut, biometricWaiting, checking, onUnlock]);
+  }, [exiting, deviceLocked, biometricWaiting, checking, onUnlock]);
 
   useEffect(() => {
-    if (exiting || !biometricEnabled) return;
+    if (exiting || !biometricEnabled || legacyV0) return;
     let active = true;
 
-    void isPlatformBiometricAvailable().then((available) => {
+    void import('./biometric').then(async ({ isAndroidBrowser, isPlatformBiometricAvailable }) => {
+      const available = await isPlatformBiometricAvailable();
       if (!active) return;
       setBiometricAvailable(available);
-      // Android supports automatic WebAuthn prompt once on open; iOS/Safari requires a tap.
-      if (available && isAndroidBrowser() && !isLockedOut && !autoPromptedRef.current) {
+      if (available && isAndroidBrowser() && !deviceLocked && !autoPromptedRef.current) {
         autoPromptedRef.current = true;
         void handleBiometricUnlock();
       }
@@ -115,51 +160,106 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
     return () => {
       active = false;
     };
-  }, [exiting, biometricEnabled, isLockedOut, handleBiometricUnlock]);
+  }, [exiting, biometricEnabled, legacyV0, deviceLocked, handleBiometricUnlock]);
+
+  const shakePin = (message: string) => {
+    setError(message);
+    triggerErrorVibration();
+    setShaking(true);
+    window.setTimeout(() => {
+      setShaking(false);
+      setPin('');
+    }, 440);
+  };
 
   const handlePinComplete = async (enteredPin: string) => {
-    if (exiting || isLockedOut || checking) return;
+    if (exiting || deviceLocked || inCooldown || checking || !online) return;
     setChecking(true);
+    setSlowUnlock(false);
+    setError(null);
+
+    const slowTimer = window.setTimeout(() => {
+      setSlowUnlock(true);
+    }, SLOW_UNLOCK_MS);
 
     try {
-      const valid = await verifyPin(enteredPin);
-      if (valid) {
-        clearLockoutState();
+      const {
+        CorruptLocalStateError,
+        migrateLegacyDevice,
+        OfflineAuthError,
+        unlockWithPin,
+      } = await import('./authFlow');
+
+      try {
+        if (legacyV0) {
+          await migrateLegacyDevice(enteredPin);
+          setPin('');
+          onUnlock({ migrated: true, viaPin: true });
+          return;
+        }
+
+        await unlockWithPin(enteredPin);
         setPin('');
-        setError(null);
-        onUnlock();
-        return;
+        onUnlock({ viaPin: true });
+      } catch (err) {
+        if (err instanceof OfflineAuthError) {
+          setError(err.message);
+          setPin('');
+          return;
+        }
+
+        if (err instanceof CorruptLocalStateError) {
+          setDeviceLocked(true);
+          setError(err.message);
+          setPin('');
+          return;
+        }
+
+        if (err instanceof ApiError) {
+          if (err.code === 'DEVICE_LOCKED') {
+            setDeviceLocked(true);
+            shakePin('Too many wrong tries. Reset this device with your secret key.');
+            return;
+          }
+          if (err.code === 'WRONG_PIN') {
+            const left =
+              typeof err.data?.attemptsLeft === 'number' ? err.data.attemptsLeft : null;
+            shakePin(
+              left !== null
+                ? `Wrong PIN · ${left} ${left === 1 ? 'try' : 'tries'} left`
+                : 'Wrong PIN. Try again.'
+            );
+            return;
+          }
+          if (err.code === 'RETRY_AFTER') {
+            const waitMs =
+              typeof err.data?.retryAfterMs === 'number' ? err.data.retryAfterMs : 2000;
+            setNowMs(Date.now());
+            setRetryUntilMs(Date.now() + waitMs);
+            shakePin(`Please wait ${Math.max(1, Math.ceil(waitMs / 1000))}s before trying again.`);
+            return;
+          }
+          shakePin(err.message);
+          return;
+        }
+
+        shakePin('Could not verify PIN. Please check your connection and try again.');
       }
-
-      const nextLockout = recordFailedPinAttempt();
-      setLockout(nextLockout);
-      setNowMs(Date.now());
-      triggerErrorVibration();
-      setShaking(true);
-
-      if (nextLockout.lockedUntil !== null) {
-        setError('Too many wrong attempts.');
-      } else {
-        const triesLeft = Math.max(0, LOCK_MAX_ATTEMPTS - nextLockout.failedAttempts);
-        setError(
-          `Incorrect PIN · ${triesLeft} ${triesLeft === 1 ? 'try' : 'tries'} left`
-        );
-      }
-
-      window.setTimeout(() => {
-        setShaking(false);
-        setPin('');
-      }, 440);
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlowUnlock(false);
       setChecking(false);
     }
   };
 
-  const statusError = isLockedOut
-    ? `Locked for ${remainingSeconds}s`
-    : error;
+  const showBiometricButton = !legacyV0 && biometricEnabled && biometricAvailable && !deviceLocked;
+  const offlineMessage = !online
+    ? legacyV0
+      ? 'Connect to the internet to finish the security upgrade.'
+      : 'Connect to the internet to unlock with PIN'
+    : null;
 
-  const showBiometricButton = biometricEnabled && biometricAvailable;
+  const pinPadDisabled = !online || deviceLocked || inCooldown || checking || exiting;
 
   return (
     <div
@@ -188,26 +288,39 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
             ₹
           </div>
           <h1 className="mt-4 text-xl font-extrabold tracking-tight text-ink-primary">
-            Paisa is locked
+            {legacyV0 ? 'Security upgrade' : 'Paisa is locked'}
           </h1>
           <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {isLockedOut
-                ? `Try again in ${remainingSeconds} seconds`
-                : 'Enter your 4-digit PIN to unlock'}
+              {deviceLocked
+                ? 'Device locked — reset required'
+                : legacyV0
+                  ? 'Enter your PIN to encrypt local storage'
+                  : 'Enter your 4-digit PIN to unlock'}
             </span>
           </p>
         </div>
 
-        {/* Center Fingerprint Trigger + PIN Pad */}
+        {/* Center Offline Banner + Biometric Button + PIN Pad */}
         <div className="my-5 flex flex-1 flex-col items-center justify-center">
+          {offlineMessage ? (
+            <div
+              data-testid="lock-offline-banner"
+              role="status"
+              className="mb-4 flex items-center gap-2 rounded-2xl border border-warning/30 bg-warning-soft px-4 py-2.5 text-center text-xs font-semibold text-warning"
+            >
+              <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{offlineMessage}</span>
+            </div>
+          ) : null}
+
           {showBiometricButton ? (
             <button
               type="button"
               data-testid="biometric-unlock-btn"
               onClick={() => void handleBiometricUnlock()}
-              disabled={isLockedOut || biometricWaiting || checking || exiting}
+              disabled={biometricWaiting || checking || exiting}
               aria-label="Unlock with fingerprint"
               className={cn(
                 'mb-4 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-brand/30 bg-brand-soft px-4 py-2 text-xs font-bold text-brand paisa-press cursor-pointer disabled:opacity-40 disabled:pointer-events-none',
@@ -231,24 +344,45 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
             value={pin}
             onChange={(next) => {
               setPin(next);
-              if (error && !isLockedOut) setError(null);
+              if (error && !deviceLocked) setError(null);
             }}
             onComplete={(entered) => void handlePinComplete(entered)}
-            disabled={isLockedOut || checking || exiting}
+            disabled={pinPadDisabled}
             shaking={shaking}
-            error={statusError}
+            loading={checking}
+            error={error}
             helper={
-              !statusError && lockout.failedAttempts > 0
-                ? `${LOCK_MAX_ATTEMPTS - lockout.failedAttempts} attempts remaining`
-                : null
+              checking
+                ? slowUnlock
+                  ? 'Still unlocking — slow connection'
+                  : legacyV0
+                    ? 'Encrypting device storage…'
+                    : 'Unlocking…'
+                : inCooldown
+                  ? `Wait ${retrySeconds}s…`
+                  : null
             }
           />
+
+          {deviceLocked ? (
+            <Button
+              variant="danger"
+              size="md"
+              data-testid="locked-reset-btn"
+              onClick={() => setResetOpen(true)}
+              className="mt-5"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>Reset this device</span>
+            </Button>
+          ) : null}
         </div>
 
         {/* Footer Reset Link */}
         <div className="flex flex-col items-center gap-1 text-center">
           <button
             type="button"
+            data-testid="forgot-pin-reset-btn"
             onClick={() => setResetOpen(true)}
             disabled={exiting}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
@@ -259,15 +393,13 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
         </div>
       </div>
 
-      {resetOpen ? (
-        <Suspense fallback={null}>
-          <ResetDeviceModal
-            open={resetOpen}
-            onClose={() => setResetOpen(false)}
-            onConfirmReset={onResetDevice}
-          />
-        </Suspense>
-      ) : null}
+      <Suspense fallback={null}>
+        <ResetDeviceModal
+          open={resetOpen}
+          onClose={() => setResetOpen(false)}
+          onConfirmReset={onResetDevice}
+        />
+      </Suspense>
     </div>
   );
 }

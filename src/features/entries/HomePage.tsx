@@ -9,7 +9,6 @@ import {
   type PointerEvent,
 } from 'react';
 import { useSearchParams } from 'react-router';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, ChevronRight, CornerUpLeft, Download, Plus, Wallet } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
@@ -21,12 +20,12 @@ import {
   isValidMonthKey,
   shiftMonthKey,
 } from '@/lib/dates';
-import { db, restoreEntryLocal, softDeleteEntryLocal } from '@/lib/db';
 import {
-  getWarmCategories,
-  getWarmHomeEntries,
-  updateWarmHomeCache,
-} from '@/lib/homeCache';
+  restoreEntryLocal,
+  softDeleteEntryLocal,
+  useCategories,
+  useEntries,
+} from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { prefersReducedMotion, useDirection, useFlip } from '@/lib/motion';
 import { useLiveISTClock } from '@/lib/useLiveISTClock';
@@ -43,8 +42,6 @@ interface DayGroup {
 const ExportDialog = lazy(() => import('@/features/export/ExportDialog'));
 
 const MONTH_SWIPE_THRESHOLD_PX = 56;
-const EMPTY_ENTRIES: Entry[] = [];
-const EMPTY_CATEGORIES: Category[] = [];
 
 // Tracks months already viewed this session so row entrance stagger only plays
 // on the first visit to a switched month (never on initial app load or sync refresh).
@@ -66,54 +63,27 @@ export function HomePage() {
   const { direction: monthDir } = useDirection(monthKey);
   const entriesSectionRef = useRef<HTMLElement | null>(null);
 
-  const warmEntries = getWarmHomeEntries(monthKey);
-  const warmCategories = getWarmCategories();
+  const allEntries = useEntries();
+  const dbCategories = useCategories();
 
   // Salary & all entries count in the month of their entry date (YYYY-MM).
-  // Uses warm in-memory snapshot from LockScreen so unlock renders on frame 1 with 0 CLS.
-  const entriesResult = useLiveQuery(
-    async () => {
-      const start = `${monthKey}-01`;
-      const end = `${monthKey}-31`;
-      const rows = await db.entries
-        .where('date')
-        .between(start, end, true, true)
-        .toArray();
-      return rows
-        .filter((row) => !row.deleted)
-        .sort((a, b) =>
-          b.date !== a.date
-            ? b.date.localeCompare(a.date)
-            : b.createdAt.localeCompare(a.createdAt)
-        );
-    },
-    [monthKey],
-    warmEntries
-  );
+  // Filtered synchronously from the in-memory decrypted store (0 CLS on unlock).
+  const entries = useMemo(() => {
+    const start = `${monthKey}-01`;
+    const end = `${monthKey}-31`;
+    return allEntries
+      .filter((row) => !row.deleted && row.date >= start && row.date <= end)
+      .sort((a, b) =>
+        b.date !== a.date
+          ? b.date.localeCompare(a.date)
+          : b.createdAt.localeCompare(a.createdAt)
+      );
+  }, [allEntries, monthKey]);
 
-  const dbCategoriesResult = useLiveQuery(
-    () => db.categories.toArray(),
-    [],
-    warmCategories
-  );
-
-  const isLoadingMonth = entriesResult === undefined;
-  const entries = entriesResult ?? EMPTY_ENTRIES;
-  const dbCategories = dbCategoriesResult ?? EMPTY_CATEGORIES;
-
-  // Keep warm cache fresh so returning from /year or /settings also paints with 0 CLS
+  // Mark month as visited once rendered so revisits & sync refreshes never re-stagger rows
   useEffect(() => {
-    if (entriesResult !== undefined && dbCategoriesResult !== undefined) {
-      updateWarmHomeCache(monthKey, entriesResult, dbCategoriesResult);
-    }
-  }, [monthKey, entriesResult, dbCategoriesResult]);
-
-  // Mark month as visited once loaded so revisits & sync refreshes never re-stagger rows
-  useEffect(() => {
-    if (!isLoadingMonth) {
-      visitedMonthsThisSession.add(monthKey);
-    }
-  }, [monthKey, isLoadingMonth]);
+    visitedMonthsThisSession.add(monthKey);
+  }, [monthKey]);
 
   const shouldStaggerMonth =
     monthDir !== 'none' && !visitedMonthsThisSession.has(monthKey);
@@ -348,9 +318,7 @@ export function HomePage() {
 
         {/* Day-Grouped Entries (newest first) or Friendly Empty State */}
         <section ref={entriesSectionRef} aria-label="Entries" className="flex flex-col gap-4">
-          {isLoadingMonth ? (
-            <div className="min-h-[220px]" aria-hidden="true" />
-          ) : dayGroups.length === 0 ? (
+          {dayGroups.length === 0 ? (
             <Card className="flex flex-col items-center justify-center px-5 py-10 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand">
                 <Wallet className="h-6 w-6" aria-hidden="true" />

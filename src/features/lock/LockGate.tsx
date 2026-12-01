@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { isStoreUnlocked } from '@/lib/db';
 import { prefersReducedMotion } from '@/lib/motion';
-import { useLock } from './LockContext';
+import { useLock, type UnlockOptions } from './LockContext';
 import { LockScreen } from './LockScreen';
 
 const SetupScreen = lazy(() => import('./SetupScreen'));
@@ -13,23 +14,48 @@ function GateFallback() {
   );
 }
 
+/**
+ * Opaque brand screen shown immediately on `visibilitychange` (hidden) / `pagehide`
+ * so the OS app-switcher thumbnail never reveals financial amounts.
+ */
+function PrivacyCover() {
+  return (
+    <div
+      data-testid="privacy-cover"
+      aria-hidden="true"
+      className="fixed inset-0 z-[100] flex flex-col items-center justify-center text-white"
+      style={{
+        background: 'linear-gradient(145deg, #27457B 0%, #1F3864 60%, #132444 100%)',
+      }}
+    >
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/12 text-3xl font-extrabold shadow-lg">
+        ₹
+      </div>
+      <p className="mt-4 text-lg font-extrabold tracking-tight">Paisa</p>
+    </div>
+  );
+}
+
 export function LockGate({ children }: { children: ReactNode }) {
-  const { status, unlock, completeSetup, resetDevice } = useLock();
+  const { status, privacyHidden, unlock, completeSetup, resetDevice } = useLock();
   const [fadingLock, setFadingLock] = useState(false);
   const fadeTimerRef = useRef<number | null>(null);
 
-  const handleUnlock = useCallback(() => {
-    setFadingLock(true);
-    unlock();
-    if (fadeTimerRef.current !== null) {
-      window.clearTimeout(fadeTimerRef.current);
-    }
-    const duration = prefersReducedMotion() ? 90 : 220;
-    fadeTimerRef.current = window.setTimeout(() => {
-      setFadingLock(false);
-      fadeTimerRef.current = null;
-    }, duration);
-  }, [unlock]);
+  const handleUnlock = useCallback(
+    (options?: UnlockOptions) => {
+      setFadingLock(true);
+      unlock(options);
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+      }
+      const duration = prefersReducedMotion() ? 90 : 220;
+      fadeTimerRef.current = window.setTimeout(() => {
+        setFadingLock(false);
+        fadeTimerRef.current = null;
+      }, duration);
+    },
+    [unlock]
+  );
 
   useEffect(() => {
     return () => {
@@ -47,7 +73,7 @@ export function LockGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (status === 'locked') {
+  if (status === 'locked' || !isStoreUnlocked()) {
     return <LockScreen onUnlock={handleUnlock} onResetDevice={resetDevice} />;
   }
 
@@ -57,6 +83,7 @@ export function LockGate({ children }: { children: ReactNode }) {
       {fadingLock ? (
         <LockScreen exiting onUnlock={handleUnlock} onResetDevice={resetDevice} />
       ) : null}
+      {privacyHidden ? <PrivacyCover /> : null}
     </>
   );
 }

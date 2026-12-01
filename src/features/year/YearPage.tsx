@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,11 +11,10 @@ import { Button, Card, cn } from '@/components/ui';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { getCategoryColorStyle } from '@/lib/categoryColors';
 import { currentYearIST, getMonthShortName } from '@/lib/dates';
-import { db } from '@/lib/db';
+import { useCategories, useEntries } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { useDirection } from '@/lib/motion';
 import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
-import type { Category, Entry } from '@/lib/types';
 import {
   selectAvailableYears,
   selectMonthCategoryBreakdown,
@@ -58,8 +56,8 @@ export function YearPage() {
   const currentYear = currentYearIST();
   const [exportOpen, setExportOpen] = useState(false);
 
-  const allEntries = useLiveQuery(() => db.entries.toArray(), [], [] as Entry[]);
-  const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
+  const allEntries = useEntries();
+  const allCategories = useCategories();
 
   const availableYears = useMemo(
     () => selectAvailableYears(allEntries, currentYear),

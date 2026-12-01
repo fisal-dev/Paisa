@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2, Pencil, Play, Plus, Repeat, X } from 'lucide-react';
 import { Button, Card, cn, Portal } from '@/components/ui';
 import { useSync } from '@/features/sync/SyncContext';
 import { api, ApiError } from '@/lib/api';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
 import { currentMonthKeyIST } from '@/lib/dates';
-import { db, saveRecurringRuleLocal } from '@/lib/db';
+import { saveRecurringRuleLocal, useCategories, useRecurring } from '@/lib/db';
 import { formatSignedINR } from '@/lib/money';
 import { usePresence } from '@/lib/motion';
 import type { Category, EntryType, RecurringRule } from '@/lib/types';
@@ -417,8 +416,8 @@ function RecurringFormModalContent({
 
 export function RecurringSection() {
   const { status, pendingCount, syncNow } = useSync();
-  const rules = useLiveQuery(() => db.recurring.toArray(), [], [] as RecurringRule[]);
-  const categories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
+  const rules = useRecurring();
+  const categories = useCategories();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<RecurringRule | null>(null);

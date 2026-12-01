@@ -1,15 +1,24 @@
+import { getKnownApiUrl } from './deviceRecord';
 import type {
   ApiAction,
   ApiActionMap,
   ApiResponse,
   BatchUpsertPayload,
   BatchUpsertResult,
+  ChangeDevicePinData,
+  ChangeDevicePinPayload,
   GenerateRecurringResult,
   PingData,
   PullData,
+  RegisterDeviceData,
+  RegisterDevicePayload,
+  RevokeDeviceData,
+  RevokeDevicePayload,
+  UnlockDeviceData,
+  UnlockDevicePayload,
+  VerifyKeyData,
 } from './types';
 
-export const CONFIG_STORAGE_KEY = 'paisa.config';
 export const API_TIMEOUT_MS = 15_000;
 
 export interface ApiCredentials {
@@ -17,44 +26,62 @@ export interface ApiCredentials {
   apiKey: string;
 }
 
+// Decrypted credentials live ONLY in memory while unlocked and are wiped on lock.
+let runtimeCredentials: ApiCredentials | null = null;
+
+export function setRuntimeCredentials(creds: ApiCredentials): void {
+  runtimeCredentials = {
+    apiUrl: creds.apiUrl.trim(),
+    apiKey: creds.apiKey.trim(),
+  };
+}
+
+export function getRuntimeCredentials(): ApiCredentials | null {
+  return runtimeCredentials;
+}
+
+export function clearRuntimeCredentials(): void {
+  runtimeCredentials = null;
+}
+
 export class ApiError extends Error {
   readonly isTimeout: boolean;
+  readonly code: string;
+  readonly data?: Record<string, unknown>;
 
-  constructor(message: string, options?: { isTimeout?: boolean }) {
+  constructor(
+    message: string,
+    options?: { isTimeout?: boolean; code?: string; data?: Record<string, unknown> }
+  ) {
     super(message);
     this.name = 'ApiError';
     this.isTimeout = options?.isTimeout ?? false;
+    this.code = options?.code ?? message;
+    this.data = options?.data;
   }
 }
 
-export function getStoredCredentials(): ApiCredentials | null {
-  try {
-    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-
-    const candidate = parsed as Record<string, unknown>;
-    const apiUrl = typeof candidate.apiUrl === 'string' ? candidate.apiUrl.trim() : '';
-    const apiKey = typeof candidate.apiKey === 'string' ? candidate.apiKey.trim() : '';
-    if (!apiUrl || !apiKey) return null;
-
-    return { apiUrl, apiKey };
-  } catch {
-    return null;
+function friendlyErrorMessage(code: string): string {
+  switch (code) {
+    case 'UNAUTHORIZED':
+      return 'Secret key is incorrect.';
+    case 'RATE_LIMITED':
+      return 'Too many failed attempts. Please wait 15 minutes and try again.';
+    case 'DEVICE_LOCKED':
+      return 'Too many wrong tries. Reset this device with your secret key.';
+    case 'WRONG_PIN':
+      return 'Wrong PIN.';
+    case 'RETRY_AFTER':
+      return 'Please wait a moment before trying again.';
+    case 'PAYLOAD_TOO_LARGE':
+      return 'Request payload is too large.';
+    case 'NOT_CONFIGURED':
+      return 'Server secret key is not configured. Run setupKey() in Apps Script.';
+    case 'SERVER_BUSY':
+      return 'Server is busy. Please try again in a moment.';
+    default:
+      return code || 'Unknown API error';
   }
-}
-
-export function saveStoredCredentials(credentials: ApiCredentials): void {
-  const normalized: ApiCredentials = {
-    apiUrl: credentials.apiUrl.trim(),
-    apiKey: credentials.apiKey.trim(),
-  };
-  localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(normalized));
-}
-
-export function clearStoredCredentials(): void {
-  localStorage.removeItem(CONFIG_STORAGE_KEY);
 }
 
 /**
@@ -67,9 +94,22 @@ export async function post<TAction extends ApiAction>(
   payload?: ApiActionMap[TAction]['payload'],
   overrideCredentials?: ApiCredentials
 ): Promise<{ data: ApiActionMap[TAction]['response']; serverTime: string }> {
-  const creds = overrideCredentials ?? getStoredCredentials();
-  if (!creds) {
-    throw new ApiError('Device is not configured. Add API URL and key in Setup.');
+  const isUnkeyed = action === 'unlockDevice' || action === 'warm';
+  let apiUrl: string;
+  let apiKey = '';
+
+  if (isUnkeyed) {
+    apiUrl = overrideCredentials?.apiUrl?.trim() || getKnownApiUrl() || '';
+    if (!apiUrl) {
+      throw new ApiError('Device is not configured.', { code: 'NOT_CONFIGURED' });
+    }
+  } else {
+    const creds = overrideCredentials ?? runtimeCredentials;
+    if (!creds || !creds.apiUrl || !creds.apiKey) {
+      throw new ApiError('Device is locked or not configured.', { code: 'NOT_CONFIGURED' });
+    }
+    apiUrl = creds.apiUrl.trim();
+    apiKey = creds.apiKey.trim();
   }
 
   const controller = new AbortController();
@@ -77,50 +117,105 @@ export async function post<TAction extends ApiAction>(
 
   let response: Response;
   try {
-    response = await fetch(creds.apiUrl, {
+    response = await fetch(apiUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
-      body: JSON.stringify({
-        key: creds.apiKey,
-        action,
-        payload: payload ?? {},
-      }),
+      body: JSON.stringify(
+        isUnkeyed
+          ? { action, payload: payload ?? {} }
+          : { key: apiKey, action, payload: payload ?? {} }
+      ),
       signal: controller.signal,
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError('Request timed out after 15 seconds.', { isTimeout: true });
+      throw new ApiError('Request timed out after 15 seconds.', {
+        isTimeout: true,
+        code: 'TIMEOUT',
+      });
     }
-    throw new ApiError('Network error — check your API URL and internet connection.');
+    throw new ApiError('Network error — check your internet connection.', {
+      code: 'NETWORK_ERROR',
+    });
   } finally {
     window.clearTimeout(timeoutId);
   }
 
   if (!response.ok) {
-    throw new ApiError(`HTTP ${response.status}: ${response.statusText || 'Request failed'}`);
+    throw new ApiError(`HTTP ${response.status}: ${response.statusText || 'Request failed'}`, {
+      code: `HTTP_${response.status}`,
+    });
   }
 
   let parsed: ApiResponse<ApiActionMap[TAction]['response']>;
   try {
     parsed = (await response.json()) as ApiResponse<ApiActionMap[TAction]['response']>;
   } catch {
-    throw new ApiError('Invalid response from server. Verify the Web App deployment URL.');
+    throw new ApiError('Invalid response from server. Verify the Web App deployment URL.', {
+      code: 'INVALID_RESPONSE',
+    });
   }
 
   if (!parsed || typeof parsed !== 'object' || !('ok' in parsed)) {
-    throw new ApiError('Unexpected response format from server.');
+    throw new ApiError('Unexpected response format from server.', {
+      code: 'INVALID_RESPONSE',
+    });
   }
 
   if (!parsed.ok) {
-    throw new ApiError(parsed.error || 'Unknown API error');
+    const code = parsed.error || 'SERVER_ERROR';
+    throw new ApiError(friendlyErrorMessage(code), {
+      code,
+      data: parsed.data,
+    });
   }
 
   return { data: parsed.data, serverTime: parsed.serverTime };
 }
 
 export const api = {
+  warm(apiUrl?: string): Promise<{ data: Record<string, never>; serverTime: string }> {
+    return post('warm', {}, apiUrl ? { apiUrl, apiKey: '' } : undefined);
+  },
+
+  verifyKey(credentials: ApiCredentials): Promise<{ data: VerifyKeyData; serverTime: string }> {
+    return post('verifyKey', {}, credentials);
+  },
+
+  registerDevice(
+    payload: RegisterDevicePayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: RegisterDeviceData; serverTime: string }> {
+    return post('registerDevice', payload, credentials);
+  },
+
+  unlockDevice(
+    payload: UnlockDevicePayload,
+    apiUrl?: string
+  ): Promise<{ data: UnlockDeviceData; serverTime: string }> {
+    return post(
+      'unlockDevice',
+      payload,
+      apiUrl ? { apiUrl, apiKey: '' } : undefined
+    );
+  },
+
+  changeDevicePin(
+    payload: ChangeDevicePinPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: ChangeDevicePinData; serverTime: string }> {
+    return post('changeDevicePin', payload, credentials);
+  },
+
+  revokeDevice(
+    payload: RevokeDevicePayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: RevokeDeviceData; serverTime: string }> {
+    return post('revokeDevice', payload, credentials);
+  },
+
   ping(credentials?: ApiCredentials): Promise<{ data: PingData; serverTime: string }> {
     return post('ping', {}, credentials);
   },

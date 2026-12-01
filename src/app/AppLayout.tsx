@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { BarChart3, Home, Plus, Settings } from 'lucide-react';
+import { AlertTriangle, BarChart3, Home, Plus, Settings } from 'lucide-react';
 import { cn } from '@/components/ui';
+import { useLock } from '@/features/lock/LockContext';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { UndoToast } from '@/features/quickAdd/UndoToast';
 import { SyncBadge } from '@/features/sync/SyncBadge';
@@ -58,9 +59,18 @@ function AnimatedOutlet({ tabIndex }: { tabIndex: number }) {
 }
 
 function AppShell() {
-  const { open, openQuickAdd } = useQuickAdd();
+  const { open, openQuickAdd, showToast } = useQuickAdd();
+  const { weakKey, justMigrated, clearJustMigrated } = useLock();
   const location = useLocation();
   const [sheetLoaded, setSheetLoaded] = useState(false);
+
+  // Show one-time migration toast after v0 -> v1 encryption upgrade completes
+  useEffect(() => {
+    if (justMigrated) {
+      showToast('Paisa is now encrypted on this device.');
+      clearJustMigrated();
+    }
+  }, [justMigrated, showToast, clearJustMigrated]);
 
   // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible
   if (open && !sheetLoaded) {
@@ -112,6 +122,19 @@ function AppShell() {
             <SyncBadge />
           </div>
         </header>
+
+        {weakKey ? (
+          <div
+            data-testid="weak-key-banner"
+            role="alert"
+            className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs font-semibold text-warning"
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Your secret key is short. Set a longer one with setupKey() in Apps Script, then re-enter it on each device.
+            </span>
+          </div>
+        ) : null}
 
         {/* Main Content — overflow-x: clip prevents horizontal overflow during slides */}
         <main

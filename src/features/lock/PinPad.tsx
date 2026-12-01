@@ -8,6 +8,7 @@ export interface PinPadProps {
   onComplete: (pin: string) => void;
   disabled?: boolean;
   shaking?: boolean;
+  loading?: boolean;
   error?: string | null;
   helper?: string | null;
   leftAction?: ReactNode;
@@ -22,6 +23,7 @@ export function PinPad({
   onComplete,
   disabled = false,
   shaking = false,
+  loading = false,
   error = null,
   helper = null,
   leftAction,
@@ -93,8 +95,12 @@ export function PinPad({
                   ? 'border-expense bg-expense scale-105'
                   : filled
                     ? 'border-brand bg-brand scale-110'
-                    : 'border-border-strong bg-transparent'
+                    : 'border-border-strong bg-transparent',
+                loading && filled && 'paisa-pin-dot-pulse'
               )}
+              style={
+                loading && filled ? { animationDelay: `${index * 90}ms` } : undefined
+              }
             />
           );
         })}
@@ -107,7 +113,13 @@ export function PinPad({
             {error}
           </p>
         ) : helper ? (
-          <p className="text-xs font-medium text-ink-muted tabular-money">{helper}</p>
+          <p
+            data-testid="pin-pad-helper"
+            role="status"
+            className="text-xs font-medium text-ink-muted tabular-money"
+          >
+            {helper}
+          </p>
         ) : null}
       </div>
 

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sun,
+  X,
 } from 'lucide-react';
 import pkg from '../../../package.json';
 import { Badge, Button, Card, cn } from '@/components/ui';
@@ -19,8 +20,9 @@ import {
   clearBiometricCredential,
   isBiometricEnabled,
   isPlatformBiometricAvailable,
-  registerBiometricCredential,
+  registerBiometricPrf,
 } from '@/features/lock/biometric';
+import { getActiveDataKey } from '@/lib/db';
 import { ChangePinModal } from '@/features/lock/ChangePinModal';
 import { ConfirmPinModal } from '@/features/lock/ConfirmPinModal';
 import { ResetDeviceModal } from '@/features/lock/ResetDeviceModal';
@@ -42,8 +44,10 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string; icon: typ
   { value: 'dark', label: 'Dark', icon: Moon },
 ];
 
+const BIO_NUDGE_DISMISSED_KEY = 'paisa.bioNudgeDismissed';
+
 export function SettingsPage() {
-  const { lockNow, resetDevice } = useLock();
+  const { lockNow, resetDevice, unlockedViaPin } = useLock();
   const { showToast } = useQuickAdd();
   const { status, pendingCount, isSyncing, lastSyncedAt, lastError, syncNow } = useSync();
 
@@ -55,6 +59,22 @@ export function SettingsPage() {
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricEnabled, setBiometricEnabled] = useState(() => isBiometricEnabled());
+  const [bioNudgeDismissed, setBioNudgeDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(BIO_NUDGE_DISMISSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleDismissBioNudge = () => {
+    setBioNudgeDismissed(true);
+    try {
+      localStorage.setItem(BIO_NUDGE_DISMISSED_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -82,7 +102,7 @@ export function SettingsPage() {
   };
 
   const handleConfirmPinForBiometric = async () => {
-    await registerBiometricCredential();
+    await registerBiometricPrf(getActiveDataKey());
     setBiometricEnabled(true);
     setConfirmBiometricOpen(false);
     showToast('Fingerprint unlock enabled');
@@ -125,6 +145,40 @@ export function SettingsPage() {
           Categories, recurring rules, appearance, sync, and device security.
         </p>
       </div>
+
+      {/* One-time dismissible fingerprint nudge after PIN unlock */}
+      {unlockedViaPin && biometricAvailable && !biometricEnabled && !bioNudgeDismissed ? (
+        <Card
+          data-testid="biometric-nudge-card"
+          className="flex items-start gap-3 border border-brand/25 bg-brand-soft/45 p-3.5"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-on">
+            <Fingerprint className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-ink-primary">
+              Turn on fingerprint for instant, offline unlock
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setConfirmBiometricOpen(true)}
+              >
+                Enable fingerprint
+              </Button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissBioNudge}
+            aria-label="Dismiss fingerprint suggestion"
+            className="-mr-1 -mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted cursor-pointer"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </Card>
+      ) : null}
 
       {/* Appearance Section (System / Light / Dark sliding pill) */}
       <section aria-label="Appearance" className="flex flex-col gap-3">
@@ -335,7 +389,7 @@ export function SettingsPage() {
               </span>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-ink-primary">Lock app now</p>
-                <p className="truncate text-xs text-ink-muted">Auto-locks after 5 min in background</p>
+                <p className="truncate text-xs text-ink-muted">Auto-locks after 60 s in background</p>
               </div>
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -400,7 +454,13 @@ export function SettingsPage() {
       <ChangePinModal
         open={changePinOpen}
         onClose={() => setChangePinOpen(false)}
-        onPinChanged={() => setBiometricEnabled(false)}
+        onPinChanged={() => {
+          const wasBio = biometricEnabled;
+          setBiometricEnabled(false);
+          if (wasBio) {
+            showToast('PIN updated — please re-enroll fingerprint unlock.');
+          }
+        }}
       />
       <ResetDeviceModal
         open={resetOpen}

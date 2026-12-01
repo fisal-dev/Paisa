@@ -677,6 +677,21 @@
   }
 }
 
+@keyframes paisa-dot-pulse {
+  0%, 100% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.86);
+    opacity: 0.45;
+  }
+}
+
+.paisa-pin-dot-pulse {
+  animation: paisa-dot-pulse 900ms var(--ease-out) infinite;
+}
+
 .paisa-biometric-pulse {
   animation: paisa-soft-pulse 1.4s var(--ease-in-out) infinite;
 }
@@ -759,6 +774,7 @@
 
   .paisa-tab-icon-pop,
   .animate-paisa-shake,
+  .paisa-pin-dot-pulse,
   .paisa-biometric-pulse {
     animation: none !important;
   }

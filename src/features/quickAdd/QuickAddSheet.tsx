@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Calendar,
   Check,
@@ -14,10 +13,11 @@ import { Button, cn, useBodyScrollLock } from '@/components/ui';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
 import { formatShortDate } from '@/lib/dates';
 import {
-  db,
   restoreEntryLocal,
   saveEntryLocal,
   softDeleteEntryLocal,
+  useCategories,
+  useEntries,
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { useDirection, usePresence } from '@/lib/motion';
@@ -122,7 +122,8 @@ function QuickAddSheetContent({
   }
 
   // Every category name (both types, incl. archived) — names must be unique
-  const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
+  const allCategories = useCategories();
+  const allEntries = useEntries();
   const allCategoryNames = useMemo(() => allCategories.map((c) => c.name), [allCategories]);
   const nextCategoryOrder = useMemo(
     () => allCategories.reduce((max, c) => Math.max(max, c.order), 0) + 1,
@@ -144,8 +145,8 @@ function QuickAddSheetContent({
   }, [newlyCreatedCategory, allCategories]);
 
   // Categories for chosen type, sorted by most used in the last 30 days
-  const sortedCategories = useLiveQuery(async (): Promise<Category[]> => {
-    const dbCats = await db.categories.where('type').equals(type).toArray();
+  const sortedCategories = useMemo((): Category[] => {
+    const dbCats = allCategories.filter((c) => c.type === type);
     const activeDbCats = dbCats.filter((c) => !c.archived);
 
     let list: Category[] =
@@ -174,14 +175,9 @@ function QuickAddSheetContent({
       ];
     }
 
-    const recentEntries = await db.entries
-      .where('date')
-      .aboveOrEqual(cutoff30Days)
-      .toArray();
-
     const usageCounts = new Map<string, number>();
-    for (const entry of recentEntries) {
-      if (entry.deleted || entry.type !== type) continue;
+    for (const entry of allEntries) {
+      if (entry.deleted || entry.type !== type || entry.date < cutoff30Days) continue;
       usageCounts.set(entry.category, (usageCounts.get(entry.category) ?? 0) + 1);
     }
 
@@ -191,23 +187,22 @@ function QuickAddSheetContent({
       if (a.order !== b.order) return a.order - b.order;
       return a.name.localeCompare(b.name);
     });
-  }, [type, cutoff30Days, editingEntry], [] as Category[]);
-
+  }, [allCategories, allEntries, type, cutoff30Days, editingEntry]);
 
   // 50 most recent distinct items for the selected category
-  const itemSuggestions = useLiveQuery(async (): Promise<string[]> => {
+  const itemSuggestions = useMemo((): string[] => {
     if (!category) return [];
-    const rows = await db.entries.where('category').equals(category).toArray();
-    rows.sort((a, b) =>
-      b.date !== a.date
-        ? b.date.localeCompare(a.date)
-        : b.createdAt.localeCompare(a.createdAt)
-    );
+    const rows = allEntries
+      .filter((r) => !r.deleted && r.category === category)
+      .sort((a, b) =>
+        b.date !== a.date
+          ? b.date.localeCompare(a.date)
+          : b.createdAt.localeCompare(a.createdAt)
+      );
 
     const seen = new Set<string>();
     const distinct: string[] = [];
     for (const row of rows) {
-      if (row.deleted) continue;
       const trimmed = row.item.trim();
       if (!trimmed) continue;
       const key = trimmed.toLowerCase();
@@ -217,7 +212,7 @@ function QuickAddSheetContent({
       if (distinct.length >= MAX_SUGGESTIONS) break;
     }
     return distinct;
-  }, [category], [] as string[]);
+  }, [allEntries, category]);
 
   const filteredSuggestions = useMemo(() => {
     const q = item.trim().toLowerCase();

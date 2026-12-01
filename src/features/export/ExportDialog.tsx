@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,10 +17,9 @@ import {
   formatMonthYear,
   shiftMonthKey,
 } from '@/lib/dates';
-import { db } from '@/lib/db';
+import { useEntries } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { usePresence } from '@/lib/motion';
-import type { Entry } from '@/lib/types';
 import {
   triggerBlobDownload,
   type ExportFormat,
@@ -115,13 +113,9 @@ function ExportDialogContent({
   );
   const [format, setFormat] = useState<ExportFormat>('excel');
   const [exporting, setExporting] = useState(false);
-  const [generatedFile, setGeneratedFile] = useState<{
-    blob: Blob;
-    filename: string;
-    mime: string;
-  } | null>(null);
 
   const shareSupported = useMemo(() => canShareFiles(), []);
+  const allEntries = useEntries();
 
   const activePeriod: ExportPeriod = useMemo(() => {
     if (periodKind === 'month') return { kind: 'month', monthKey };
@@ -129,42 +123,35 @@ function ExportDialogContent({
     return { kind: 'all' };
   }, [periodKind, monthKey, year]);
 
-  // Clear previously generated share file if user changes period or format
-  const clearGenerated = () => {
-    if (generatedFile) setGeneratedFile(null);
-  };
-
-  // Live preview of entries & total spent for the chosen period
-  const previewEntries = useLiveQuery(async (): Promise<Entry[]> => {
-    let rows: Entry[];
-    if (periodKind === 'month') {
-      rows = await db.entries
-        .where('date')
-        .between(`${monthKey}-01`, `${monthKey}-31`, true, true)
-        .toArray();
-    } else if (periodKind === 'year') {
-      rows = await db.entries
-        .where('date')
-        .between(`${year}-01-01`, `${year}-12-31`, true, true)
-        .toArray();
-    } else {
-      rows = await db.entries.toArray();
-    }
-    return rows.filter((r) => !r.deleted);
-  }, [periodKind, monthKey, year]);
-
+  // Live preview of entries & total spent for the chosen period (in-memory, zero DB queries)
   const previewStats = useMemo(() => {
-    const list = previewEntries ?? [];
+    let count = 0;
     let spent = 0;
-    for (const e of list) {
+    const start =
+      periodKind === 'month'
+        ? `${monthKey}-01`
+        : periodKind === 'year'
+          ? `${year}-01-01`
+          : '';
+    const end =
+      periodKind === 'month'
+        ? `${monthKey}-31`
+        : periodKind === 'year'
+          ? `${year}-12-31`
+          : '';
+
+    for (const e of allEntries) {
+      if (e.deleted) continue;
+      if (start && (e.date < start || e.date > end)) continue;
+      count += 1;
       if (e.type === 'expense') spent += Math.round(Math.abs(e.amount));
     }
     return {
-      loading: previewEntries === undefined,
-      count: list.length,
+      loading: false,
+      count,
       spent,
     };
-  }, [previewEntries]);
+  }, [allEntries, periodKind, monthKey, year]);
 
   // Focus trap + Escape to close + restore previous focus
   useEffect(() => {
@@ -204,37 +191,29 @@ function ExportDialogContent({
     };
   }, [open, exporting, onClose]);
 
+  const generateExport = async (): Promise<{ blob: Blob; filename: string; mime: string }> => {
+    if (format === 'excel') {
+      const { generateExcelBlob } = await import('./exportExcel');
+      const { blob, filename } = await generateExcelBlob(activePeriod);
+      return {
+        blob,
+        filename,
+        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      };
+    }
+    const { generatePdfBlob } = await import('./exportPdf');
+    const { blob, filename } = await generatePdfBlob(activePeriod);
+    return { blob, filename, mime: 'application/pdf' };
+  };
+
   const handleExport = async () => {
     if (exporting || previewStats.count === 0) return;
     setExporting(true);
     try {
-      if (format === 'excel') {
-        const { generateExcelBlob } = await import('./exportExcel');
-        const { blob, filename } = await generateExcelBlob(activePeriod);
-        triggerBlobDownload(blob, filename);
-        setGeneratedFile({
-          blob,
-          filename,
-          mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        });
-        showToast(`Saved ${filename}`);
-        if (!shareSupported) {
-          onClose();
-        }
-      } else {
-        const { generatePdfBlob } = await import('./exportPdf');
-        const { blob, filename } = await generatePdfBlob(activePeriod);
-        triggerBlobDownload(blob, filename);
-        setGeneratedFile({
-          blob,
-          filename,
-          mime: 'application/pdf',
-        });
-        showToast(`Saved ${filename}`);
-        if (!shareSupported) {
-          onClose();
-        }
-      }
+      const { blob, filename } = await generateExport();
+      triggerBlobDownload(blob, filename);
+      showToast(`Saved ${filename}`);
+      onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed. Please try again.';
       showToast(`Export error: ${msg}`);
@@ -244,18 +223,18 @@ function ExportDialogContent({
   };
 
   const handleShare = async () => {
-    if (!generatedFile || typeof navigator.share !== 'function') return;
+    if (exporting || previewStats.count === 0 || typeof navigator.share !== 'function') return;
+    setExporting(true);
     try {
-      const file = new File([generatedFile.blob], generatedFile.filename, {
-        type: generatedFile.mime,
-      });
-      await navigator.share({
-        title: generatedFile.filename,
-        files: [file],
-      });
+      const { blob, filename, mime } = await generateExport();
+      const file = new File([blob], filename, { type: mime });
+      await navigator.share({ title: filename, files: [file] });
+      onClose();
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       showToast('Could not share file on this device.');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -328,7 +307,6 @@ function ExportDialogContent({
                       data-testid={`export-period-${kind}`}
                       onClick={() => {
                         setPeriodKind(kind);
-                        clearGenerated();
                       }}
                       className={cn(
                         'relative z-10 min-h-[44px] rounded-lg px-2 text-xs font-bold paisa-press cursor-pointer whitespace-nowrap',
@@ -349,7 +327,6 @@ function ExportDialogContent({
                     size="icon"
                     onClick={() => {
                       setMonthKey((m) => shiftMonthKey(m, -1));
-                      clearGenerated();
                     }}
                     aria-label="Previous export month"
                   >
@@ -366,7 +343,6 @@ function ExportDialogContent({
                     size="icon"
                     onClick={() => {
                       setMonthKey((m) => shiftMonthKey(m, 1));
-                      clearGenerated();
                     }}
                     aria-label="Next export month"
                   >
@@ -380,7 +356,6 @@ function ExportDialogContent({
                     size="icon"
                     onClick={() => {
                       setYear((y) => Math.max(2000, y - 1));
-                      clearGenerated();
                     }}
                     aria-label="Previous export year"
                   >
@@ -397,7 +372,6 @@ function ExportDialogContent({
                     size="icon"
                     onClick={() => {
                       setYear((y) => Math.min(2100, y + 1));
-                      clearGenerated();
                     }}
                     aria-label="Next export year"
                   >
@@ -437,7 +411,6 @@ function ExportDialogContent({
                   data-testid="export-format-excel"
                   onClick={() => {
                     setFormat('excel');
-                    clearGenerated();
                   }}
                   className={cn(
                     'flex flex-col items-start gap-1.5 rounded-2xl border p-3.5 text-left paisa-press cursor-pointer',
@@ -469,7 +442,6 @@ function ExportDialogContent({
                   data-testid="export-format-pdf"
                   onClick={() => {
                     setFormat('pdf');
-                    clearGenerated();
                   }}
                   className={cn(
                     'flex flex-col items-start gap-1.5 rounded-2xl border p-3.5 text-left paisa-press cursor-pointer',
@@ -515,16 +487,17 @@ function ExportDialogContent({
                 ) : (
                   <>
                     <Download className="h-4 w-4" aria-hidden="true" />
-                    <span>{generatedFile ? 'Save again' : 'Export'}</span>
+                    <span>Export</span>
                   </>
                 )}
               </Button>
 
-              {shareSupported && generatedFile ? (
+              {shareSupported ? (
                 <Button
                   type="button"
                   variant="secondary"
                   size="lg"
+                  disabled={exporting || previewStats.loading || isEmpty}
                   onClick={() => void handleShare()}
                   aria-label="Share exported file"
                 >

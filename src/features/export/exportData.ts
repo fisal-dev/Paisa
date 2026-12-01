@@ -6,7 +6,7 @@ import {
   getMonthsInYear,
   IST_TIMEZONE,
 } from '@/lib/dates';
-import { db } from '@/lib/db';
+import { getAllCategories, getAllEntries } from '@/lib/db';
 import type { Category, Entry, EntryType } from '@/lib/types';
 
 export type ExportPeriod =
@@ -200,20 +200,19 @@ function formatGeneratedShortIST(now: Date): string {
 }
 
 export async function loadExportDataset(period: ExportPeriod): Promise<ExportDataset> {
-  const [rawEntries, dbCategories] = await Promise.all([
+  const allEntries = getAllEntries();
+  const dbCategories = getAllCategories();
+
+  const rawEntries =
     period.kind === 'month'
-      ? db.entries
-          .where('date')
-          .between(`${period.monthKey}-01`, `${period.monthKey}-31`, true, true)
-          .toArray()
+      ? allEntries.filter(
+          (e) => e.date >= `${period.monthKey}-01` && e.date <= `${period.monthKey}-31`
+        )
       : period.kind === 'year'
-        ? db.entries
-            .where('date')
-            .between(`${period.year}-01-01`, `${period.year}-12-31`, true, true)
-            .toArray()
-        : db.entries.toArray(),
-    db.categories.toArray(),
-  ]);
+        ? allEntries.filter(
+            (e) => e.date >= `${period.year}-01-01` && e.date <= `${period.year}-12-31`
+          )
+        : allEntries;
 
   const catMap = new Map<string, Category>();
   for (const def of DEFAULT_CATEGORIES) catMap.set(`${def.type}:${def.name}`, def);
@@ -379,7 +378,8 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => {
+  // Revoke right after download starts so export blobs are never retained in memory
+  window.requestAnimationFrame(() => {
     URL.revokeObjectURL(url);
-  }, 1_500);
+  });
 }

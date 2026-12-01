@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Archive,
   ArchiveRestore,
@@ -9,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import { getCategoryColorStyle } from '@/lib/categoryColors';
-import { db, reorderCategoriesLocal, saveCategoryLocal } from '@/lib/db';
+import { reorderCategoriesLocal, saveCategoryLocal, useCategories } from '@/lib/db';
 import { useDirection } from '@/lib/motion';
 import type { Category, EntryType } from '@/lib/types';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
@@ -28,7 +27,7 @@ interface DragSession {
 }
 
 export function CategoriesSection() {
-  const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
+  const allCategories = useCategories();
   const [selectedType, setSelectedType] = useState<EntryType>('expense');
   const { direction: typeDir } = useDirection(selectedType);
   const [modalOpen, setModalOpen] = useState(false);

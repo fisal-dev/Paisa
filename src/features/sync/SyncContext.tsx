@@ -9,10 +9,15 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useLock } from '@/features/lock/LockContext';
-import { getStoredCredentials } from '@/lib/api';
-import { db, subscribeLocalWrites } from '@/lib/db';
+import { getRuntimeCredentials } from '@/lib/api';
+import {
+  getMeta,
+  getOutboxCount,
+  isStoreUnlocked,
+  subscribeLocalWrites,
+  subscribeStore,
+} from '@/lib/db';
 import type { SyncBadgeStatus } from '@/lib/types';
 import {
   clearRetryTimer,
@@ -37,6 +42,14 @@ export interface UseSyncResult {
 
 const SyncContext = createContext<UseSyncResult | null>(null);
 
+function readPendingCountSafe(): number {
+  return isStoreUnlocked() ? getOutboxCount() : 0;
+}
+
+function readLastSyncedSafe(): string | null {
+  return isStoreUnlocked() ? (getMeta('lastSyncedAt') ?? null) : null;
+}
+
 export function SyncProvider({ children }: { children: ReactNode }) {
   const { status: lockStatus } = useLock();
   const engine = useSyncExternalStore(subscribeSyncEngine, getSyncEngineSnapshot);
@@ -45,21 +58,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  const pendingCount = useLiveQuery(() => db.outbox.count(), [], 0);
-  const lastSyncedMeta = useLiveQuery(() => db.meta.get('lastSyncedAt'), [], undefined);
-  const lastSyncedAt = lastSyncedMeta?.value ?? null;
+  const pendingCount = useSyncExternalStore(subscribeStore, readPendingCountSafe, readPendingCountSafe);
+  const lastSyncedAt = useSyncExternalStore(subscribeStore, readLastSyncedSafe, readLastSyncedSafe);
 
   const saveDebounceRef = useRef<number | null>(null);
-  const isConfigured = lockStatus !== 'setup' && getStoredCredentials() !== null;
+  const isConfigured =
+    lockStatus === 'unlocked' && isStoreUnlocked() && getRuntimeCredentials() !== null;
 
   const syncNow = useCallback(async (): Promise<SyncRunResult> => {
     clearRetryTimer();
     return sync();
   }, []);
 
-  // Reset engine state whenever device returns to unconfigured setup state
+  // Reset engine state whenever locked or returning to setup
   useEffect(() => {
-    if (lockStatus === 'setup') {
+    if (lockStatus !== 'unlocked') {
       if (saveDebounceRef.current !== null) {
         window.clearTimeout(saveDebounceRef.current);
         saveDebounceRef.current = null;
@@ -72,7 +85,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleOnline = () => {
       setOnline(true);
-      if (lockStatus === 'unlocked' && getStoredCredentials() !== null) {
+      if (lockStatus === 'unlocked' && isStoreUnlocked() && getRuntimeCredentials() !== null) {
         clearRetryTimer();
         void sync();
       }
@@ -94,17 +107,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (lockStatus !== 'unlocked' || !isConfigured) return;
 
-    // 1. Run sync on unlock
     void sync();
 
-    // 2. Run sync every 60s while tab is visible
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void sync();
       }
     }, SYNC_INTERVAL_MS);
 
-    // 3. Run sync 1s after any save (debounced)
     const unsubscribeWrites = subscribeLocalWrites(() => {
       if (saveDebounceRef.current !== null) {
         window.clearTimeout(saveDebounceRef.current);

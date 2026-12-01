@@ -66,9 +66,53 @@ export interface ApiSuccessResponse<T> {
 export interface ApiErrorResponse {
   ok: false;
   error: string;
+  data?: Record<string, unknown>;
 }
 
 export type ApiResponse<T> = ApiSuccessResponse<T> | ApiErrorResponse;
+
+export interface VerifyKeyData {
+  valid: boolean;
+  weakKey?: boolean;
+}
+
+export interface RegisterDevicePayload {
+  deviceId: string;
+  verifier: string;
+  share: string;
+}
+
+export interface RegisterDeviceData {
+  deviceId: string;
+  weakKey?: boolean;
+}
+
+export interface UnlockDevicePayload {
+  deviceId: string;
+  verifier: string;
+}
+
+export interface UnlockDeviceData {
+  share: string;
+}
+
+export interface ChangeDevicePinPayload {
+  deviceId: string;
+  verifier: string;
+  share: string;
+}
+
+export interface ChangeDevicePinData {
+  deviceId: string;
+}
+
+export interface RevokeDevicePayload {
+  deviceId: string;
+}
+
+export interface RevokeDeviceData {
+  deviceId: string;
+}
 
 export interface PingData {
   serverTime: string;
@@ -106,6 +150,30 @@ export interface GenerateRecurringResult {
 }
 
 export interface ApiActionMap {
+  warm: {
+    payload: Record<string, never>;
+    response: Record<string, never>;
+  };
+  verifyKey: {
+    payload: Record<string, never>;
+    response: VerifyKeyData;
+  };
+  registerDevice: {
+    payload: RegisterDevicePayload;
+    response: RegisterDeviceData;
+  };
+  unlockDevice: {
+    payload: UnlockDevicePayload;
+    response: UnlockDeviceData;
+  };
+  changeDevicePin: {
+    payload: ChangeDevicePinPayload;
+    response: ChangeDevicePinData;
+  };
+  revokeDevice: {
+    payload: RevokeDevicePayload;
+    response: RevokeDeviceData;
+  };
   ping: {
     payload: Record<string, never>;
     response: PingData;

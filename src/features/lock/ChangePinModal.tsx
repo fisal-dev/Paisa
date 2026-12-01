@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
 import { Button, cn, Portal } from '@/components/ui';
+import { ApiError } from '@/lib/api';
 import { usePresence } from '@/lib/motion';
-import { clearBiometricCredential } from './biometric';
+import { commitChangeDevicePin, OfflineAuthError, verifyCurrentPinOnline } from './authFlow';
 import { PinPad } from './PinPad';
-import { clearLockoutState, savePin, verifyPin } from './storage';
 
 export interface ChangePinModalProps {
   open: boolean;
@@ -72,14 +72,20 @@ function ChangePinModalContent({
     if (step === 'current') {
       setBusy(true);
       try {
-        const valid = await verifyPin(entered);
-        if (!valid) {
-          shakeWithError('Current PIN is incorrect.');
-          return;
-        }
+        await verifyCurrentPinOnline(entered);
         setError(null);
         setDraft('');
         setStep('new');
+      } catch (err) {
+        if (err instanceof OfflineAuthError) {
+          shakeWithError(err.message);
+        } else if (err instanceof ApiError && err.code === 'WRONG_PIN') {
+          shakeWithError('Current PIN is incorrect.');
+        } else if (err instanceof ApiError) {
+          shakeWithError(err.message);
+        } else {
+          shakeWithError('Could not verify current PIN. Check your connection.');
+        }
       } finally {
         setBusy(false);
       }
@@ -103,14 +109,18 @@ function ChangePinModalContent({
       }
       setBusy(true);
       try {
-        await savePin(entered);
-        clearLockoutState();
-        clearBiometricCredential();
+        await commitChangeDevicePin(entered);
         onPinChanged?.();
         setStep('done');
         window.setTimeout(() => {
           onClose();
-        }, 900);
+        }, 1200);
+      } catch (err) {
+        if (err instanceof OfflineAuthError || err instanceof ApiError) {
+          shakeWithError(err.message);
+        } else {
+          shakeWithError('Could not update PIN. Please try again.');
+        }
       } finally {
         setBusy(false);
       }

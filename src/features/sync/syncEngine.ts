@@ -1,6 +1,17 @@
-import { ApiError, getStoredCredentials, post } from '@/lib/api';
-import { db } from '@/lib/db';
-import type { CategoryUpsertInput, Entry, RecurringRule } from '@/lib/types';
+import { ApiError, getRuntimeCredentials, post } from '@/lib/api';
+import {
+  applyPulledData,
+  deleteOutboxSeqs,
+  getAllCategories,
+  getAllOutbox,
+  getAllRecurring,
+  getCategoryByName,
+  getEntryById,
+  getMeta,
+  getRecurringById,
+  isStoreUnlocked,
+} from '@/lib/db';
+import type { Category, CategoryUpsertInput, Entry, MetaRecord, RecurringRule } from '@/lib/types';
 
 export const SYNC_INTERVAL_MS = 60_000; // 60 s while visible
 export const SAVE_SYNC_DEBOUNCE_MS = 1_000; // 1 s after any save
@@ -89,7 +100,7 @@ function isOnline(): boolean {
 }
 
 async function runSyncOnce(): Promise<SyncRunResult> {
-  if (!getStoredCredentials()) {
+  if (!isStoreUnlocked() || !getRuntimeCredentials()) {
     return { ok: false, skipped: 'not_configured' };
   }
 
@@ -102,7 +113,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
 
   try {
     // 1. Snapshot and push all current outbox rows in one batchUpsert
-    const outboxRows = await db.outbox.orderBy('seq').toArray();
+    const outboxRows = getAllOutbox();
     const sentSeqs: number[] = [];
     const entryIdSet = new Set<string>();
     const categoryRenameMap = new Map<string, string | undefined>();
@@ -115,7 +126,6 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       if (row.table === 'entries') {
         entryIdSet.add(row.rowId);
       } else if (row.table === 'categories') {
-        // Preserve earliest prevName if a category was renamed then edited again
         if (!categoryRenameMap.has(row.rowId) || row.prevName) {
           categoryRenameMap.set(row.rowId, row.prevName);
         }
@@ -124,30 +134,22 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       }
     }
 
-    const [entryRecords, categoryRecords, recurringRecords] = await Promise.all([
-      entryIdSet.size > 0 ? db.entries.bulkGet(Array.from(entryIdSet)) : Promise.resolve([]),
-      categoryRenameMap.size > 0
-        ? db.categories.bulkGet(Array.from(categoryRenameMap.keys()))
-        : Promise.resolve([]),
-      recurringIdSet.size > 0
-        ? db.recurring.bulkGet(Array.from(recurringIdSet))
-        : Promise.resolve([]),
-    ]);
-
     const entriesToPush: Entry[] = [];
-    for (const item of entryRecords) {
+    for (const id of entryIdSet) {
+      const item = getEntryById(id);
       if (item !== undefined) entriesToPush.push(item);
     }
 
     const categoriesToPush: CategoryUpsertInput[] = [];
-    for (const cat of categoryRecords) {
-      if (cat === undefined) continue;
-      const prevName = categoryRenameMap.get(cat.name);
+    for (const [name, prevName] of categoryRenameMap) {
+      const cat = getCategoryByName(name);
+      if (!cat) continue;
       categoriesToPush.push(prevName ? { ...cat, prevName } : cat);
     }
 
     const recurringToPush: RecurringRule[] = [];
-    for (const item of recurringRecords) {
+    for (const id of recurringIdSet) {
+      const item = getRecurringById(id);
       if (item !== undefined) recurringToPush.push(item);
     }
 
@@ -162,21 +164,22 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       });
     }
 
+    if (!isStoreUnlocked()) {
+      emit({ isSyncing: false });
+      return { ok: false, skipped: 'not_configured' };
+    }
+
     if (sentSeqs.length > 0) {
-      await db.outbox.bulkDelete(sentSeqs);
+      await deleteOutboxSeqs(sentSeqs);
     }
 
     // 2. One-time full resync migration when syncSchemaVersion < 2
-    const schemaMeta = await db.meta.get('syncSchemaVersion');
-    const currentSchema = Number(schemaMeta?.value ?? '0');
-    const needsSchemaResync = !Number.isFinite(currentSchema) || currentSchema < SYNC_SCHEMA_VERSION;
-    if (needsSchemaResync) {
-      await db.meta.delete('lastServerTime');
-    }
+    const currentSchema = Number(getMeta('syncSchemaVersion') ?? '0');
+    const needsSchemaResync =
+      !Number.isFinite(currentSchema) || currentSchema < SYNC_SCHEMA_VERSION;
 
     // Pull server updates with a 5-minute overlap window (idempotent LWW merge)
-    const lastServerMeta = needsSchemaResync ? undefined : await db.meta.get('lastServerTime');
-    const rawLastServerTime = lastServerMeta?.value?.trim() || '';
+    const rawLastServerTime = needsSchemaResync ? '' : (getMeta('lastServerTime')?.trim() || '');
     let since: string | undefined;
     if (rawLastServerTime) {
       const parsedMs = Date.parse(rawLastServerTime);
@@ -186,85 +189,86 @@ async function runSyncOnce(): Promise<SyncRunResult> {
     }
     const pullRes = await post('pull', since ? { since } : {});
 
+    // Guard against user locking while network request was in flight
+    if (!isStoreUnlocked()) {
+      emit({ isSyncing: false });
+      return { ok: false, skipped: 'not_configured' };
+    }
+
     // 3. Merge pulled records atomically, keeping newer updatedAt for entries
-    await db.transaction(
-      'rw',
-      [db.entries, db.categories, db.recurring, db.outbox, db.meta],
-      async () => {
-        const remainingOutbox = await db.outbox.toArray();
-        const pendingEntryIds = new Set(
-          remainingOutbox
-            .filter((r) => r.table === 'entries')
-            .map((r) => r.rowId)
-        );
-        const pendingCategoryNames = new Set(
-          remainingOutbox
-            .filter((r) => r.table === 'categories')
-            .map((r) => r.rowId)
-        );
-        const pendingRecurringIds = new Set(
-          remainingOutbox
-            .filter((r) => r.table === 'recurring')
-            .map((r) => r.rowId)
-        );
-
-        const incomingEntries = pullRes.data.entries ?? [];
-        if (incomingEntries.length > 0) {
-          const existingList = await db.entries.bulkGet(incomingEntries.map((e) => e.id));
-          const toPut: Entry[] = [];
-
-          for (let i = 0; i < incomingEntries.length; i++) {
-            const incoming = incomingEntries[i];
-            if (!incoming) continue;
-            const existing = existingList[i];
-
-            if (
-              pendingEntryIds.has(incoming.id) &&
-              existing?.updatedAt &&
-              (!incoming.updatedAt || compareIso(incoming.updatedAt, existing.updatedAt) <= 0)
-            ) {
-              continue;
-            }
-
-            if (
-              !existing ||
-              !existing.updatedAt ||
-              !incoming.updatedAt ||
-              compareIso(incoming.updatedAt, existing.updatedAt) >= 0
-            ) {
-              toPut.push(incoming);
-            }
-          }
-
-          if (toPut.length > 0) {
-            await db.entries.bulkPut(toPut);
-          }
-        }
-
-        const incomingCategories = (pullRes.data.categories ?? []).filter(
-          (cat) => !pendingCategoryNames.has(cat.name)
-        );
-        if (incomingCategories.length > 0) {
-          await db.categories.bulkPut(incomingCategories);
-        }
-
-        const incomingRecurring = (pullRes.data.recurring ?? []).filter(
-          (rule) => !pendingRecurringIds.has(rule.id)
-        );
-        if (incomingRecurring.length > 0) {
-          await db.recurring.bulkPut(incomingRecurring);
-        }
-
-        const metaUpdates = [
-          { key: 'lastServerTime', value: pullRes.serverTime },
-          { key: 'lastSyncedAt', value: new Date().toISOString() },
-        ];
-        if (needsSchemaResync) {
-          metaUpdates.push({ key: 'syncSchemaVersion', value: String(SYNC_SCHEMA_VERSION) });
-        }
-        await db.meta.bulkPut(metaUpdates);
-      }
+    const remainingOutbox = getAllOutbox();
+    const pendingEntryIds = new Set(
+      remainingOutbox.filter((r) => r.table === 'entries').map((r) => r.rowId)
     );
+    const pendingCategoryNames = new Set(
+      remainingOutbox.filter((r) => r.table === 'categories').map((r) => r.rowId)
+    );
+    const pendingRecurringIds = new Set(
+      remainingOutbox.filter((r) => r.table === 'recurring').map((r) => r.rowId)
+    );
+
+    const incomingEntries = pullRes.data.entries ?? [];
+    const entriesToPut: Entry[] = [];
+    for (const incoming of incomingEntries) {
+      if (!incoming) continue;
+      const existing = getEntryById(incoming.id);
+
+      if (
+        pendingEntryIds.has(incoming.id) &&
+        existing?.updatedAt &&
+        (!incoming.updatedAt || compareIso(incoming.updatedAt, existing.updatedAt) <= 0)
+      ) {
+        continue;
+      }
+
+      if (
+        !existing ||
+        !existing.updatedAt ||
+        !incoming.updatedAt ||
+        compareIso(incoming.updatedAt, existing.updatedAt) >= 0
+      ) {
+        entriesToPut.push(incoming);
+      }
+    }
+
+    let categoriesToReplace: Category[] | null = null;
+    if (Array.isArray(pullRes.data.categories) && pullRes.data.categories.length > 0) {
+      const merged = new Map<string, Category>();
+      for (const existing of getAllCategories()) merged.set(existing.name, existing);
+      for (const cat of pullRes.data.categories) {
+        if (!pendingCategoryNames.has(cat.name)) {
+          merged.set(cat.name, cat);
+        }
+      }
+      categoriesToReplace = Array.from(merged.values());
+    }
+
+    let recurringToReplace: RecurringRule[] | null = null;
+    if (Array.isArray(pullRes.data.recurring) && pullRes.data.recurring.length > 0) {
+      const merged = new Map<string, RecurringRule>();
+      for (const existing of getAllRecurring()) merged.set(existing.id, existing);
+      for (const rule of pullRes.data.recurring) {
+        if (!pendingRecurringIds.has(rule.id)) {
+          merged.set(rule.id, rule);
+        }
+      }
+      recurringToReplace = Array.from(merged.values());
+    }
+
+    const metaUpdates: MetaRecord[] = [
+      { key: 'lastServerTime', value: pullRes.serverTime },
+      { key: 'lastSyncedAt', value: new Date().toISOString() },
+    ];
+    if (needsSchemaResync) {
+      metaUpdates.push({ key: 'syncSchemaVersion', value: String(SYNC_SCHEMA_VERSION) });
+    }
+
+    await applyPulledData({
+      entriesToPut,
+      categoriesToReplace,
+      recurringToReplace,
+      metaUpdates,
+    });
 
     emit({
       isSyncing: false,
@@ -276,7 +280,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
     return {
       ok: true,
       pushedCount,
-      pulledEntries: pullRes.data.entries?.length ?? 0,
+      pulledEntries: incomingEntries.length,
     };
   } catch (err) {
     const message =
@@ -297,7 +301,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       nextRetryAt,
     });
 
-    if (isOnline() && getStoredCredentials()) {
+    if (isOnline() && isStoreUnlocked() && getRuntimeCredentials()) {
       clearRetryTimer();
       retryTimerId = window.setTimeout(() => {
         retryTimerId = null;
@@ -311,10 +315,6 @@ async function runSyncOnce(): Promise<SyncRunResult> {
   }
 }
 
-/**
- * Single-flight sync: never runs two syncs concurrently.
- * If called while already running, schedules one follow-up pass upon completion.
- */
 export function sync(): Promise<SyncRunResult> {
   if (inFlightPromise) {
     rerunRequested = true;
@@ -323,7 +323,13 @@ export function sync(): Promise<SyncRunResult> {
 
   inFlightPromise = runSyncOnce().finally(() => {
     inFlightPromise = null;
-    if (rerunRequested && snapshot.lastError === null && isOnline() && getStoredCredentials()) {
+    if (
+      rerunRequested &&
+      snapshot.lastError === null &&
+      isOnline() &&
+      isStoreUnlocked() &&
+      getRuntimeCredentials()
+    ) {
       rerunRequested = false;
       void sync();
     } else {
