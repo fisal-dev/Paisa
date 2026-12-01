@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react';
+import { Fingerprint, X } from 'lucide-react';
+import { PinPad } from './PinPad';
+import { verifyPin } from './storage';
+
+export interface ConfirmPinModalProps {
+  open: boolean;
+  title: string;
+  subtitle: string;
+  onClose: () => void;
+  onVerified: () => Promise<void> | void;
+}
+
+export function ConfirmPinModal(props: ConfirmPinModalProps) {
+  if (!props.open) return null;
+  return <ConfirmPinModalContent {...props} />;
+}
+
+function ConfirmPinModalContent({
+  title,
+  subtitle,
+  onClose,
+  onVerified,
+}: ConfirmPinModalProps) {
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [shaking, setShaking] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const handleComplete = async (entered: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const valid = await verifyPin(entered);
+      if (!valid) {
+        setError('Incorrect PIN. Try again.');
+        setShaking(true);
+        window.setTimeout(() => {
+          setShaking(false);
+          setDraft('');
+        }, 400);
+        return;
+      }
+      setError(null);
+      await onVerified();
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Fingerprint setup was cancelled.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not enable fingerprint unlock.';
+      setError(msg);
+      setDraft('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="paisa-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] overscroll-contain"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-pin-title"
+      onClick={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <div
+        className="paisa-modal-in w-full max-w-[380px] overflow-y-auto rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl overscroll-contain"
+        style={{
+          maxHeight: 'calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2rem)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-3 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+              <Fingerprint className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2
+                id="confirm-pin-title"
+                className="text-base font-bold text-ink-primary"
+              >
+                {title}
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-muted">{subtitle}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted paisa-press cursor-pointer disabled:opacity-40"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <PinPad
+          value={draft}
+          onChange={(next) => {
+            setDraft(next);
+            if (error) setError(null);
+          }}
+          onComplete={(entered) => void handleComplete(entered)}
+          disabled={busy}
+          shaking={shaking}
+          error={error}
+          helper={busy ? 'Waiting for fingerprint…' : null}
+        />
+      </div>
+    </div>
+  );
+}

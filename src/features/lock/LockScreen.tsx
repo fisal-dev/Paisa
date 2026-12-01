@@ -1,5 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { Lock, RotateCcw } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fingerprint, Lock, RotateCcw } from 'lucide-react';
+import { cn } from '@/components/ui';
+import {
+  isAndroidBrowser,
+  isBiometricEnabled,
+  isPlatformBiometricAvailable,
+  verifyBiometricCredential,
+} from './biometric';
 import { PinPad } from './PinPad';
 import {
   clearLockoutState,
@@ -14,6 +21,7 @@ const ResetDeviceModal = lazy(() => import('./ResetDeviceModal'));
 export interface LockScreenProps {
   onUnlock: () => void;
   onResetDevice: () => Promise<void>;
+  exiting?: boolean;
 }
 
 function triggerErrorVibration(): void {
@@ -26,12 +34,18 @@ function triggerErrorVibration(): void {
   }
 }
 
-export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
+export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScreenProps) {
   const [pin, setPin] = useState('');
   const [shaking, setShaking] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(() => isBiometricEnabled());
+  const [biometricWaiting, setBiometricWaiting] = useState(false);
+  const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
+  const autoPromptedRef = useRef(false);
 
   const [lockout, setLockout] = useState(() => getLockoutState());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -58,8 +72,53 @@ export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
     return () => window.clearInterval(timer);
   }, [lockout.lockedUntil]);
 
+  const handleBiometricUnlock = useCallback(async () => {
+    if (exiting || isLockedOut || biometricWaiting || checking || !isBiometricEnabled()) {
+      return;
+    }
+
+    setBiometricWaiting(true);
+    try {
+      const result = await verifyBiometricCredential();
+      if (result.ok) {
+        clearLockoutState();
+        setPin('');
+        setError(null);
+        onUnlock();
+        return;
+      }
+
+      if (result.reason === 'not_found') {
+        setBiometricEnabled(false);
+        setBiometricNotice('Fingerprint turned off — use PIN');
+      }
+      // Cancelled or failed: stay silently on the PIN pad; never count toward PIN lockout.
+    } finally {
+      setBiometricWaiting(false);
+    }
+  }, [exiting, isLockedOut, biometricWaiting, checking, onUnlock]);
+
+  useEffect(() => {
+    if (exiting || !biometricEnabled) return;
+    let active = true;
+
+    void isPlatformBiometricAvailable().then((available) => {
+      if (!active) return;
+      setBiometricAvailable(available);
+      // Android supports automatic WebAuthn prompt once on open; iOS/Safari requires a tap.
+      if (available && isAndroidBrowser() && !isLockedOut && !autoPromptedRef.current) {
+        autoPromptedRef.current = true;
+        void handleBiometricUnlock();
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [exiting, biometricEnabled, isLockedOut, handleBiometricUnlock]);
+
   const handlePinComplete = async (enteredPin: string) => {
-    if (isLockedOut || checking) return;
+    if (exiting || isLockedOut || checking) return;
     setChecking(true);
 
     try {
@@ -100,8 +159,15 @@ export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
     ? `Locked for ${remainingSeconds}s`
     : error;
 
+  const showBiometricButton = biometricEnabled && biometricAvailable;
+
   return (
-    <div className="min-h-[100dvh] w-full bg-canvas">
+    <div
+      className={cn(
+        'min-h-[100dvh] w-full bg-canvas',
+        exiting && 'fixed inset-0 z-50 pointer-events-none paisa-lock-fade-out'
+      )}
+    >
       <div
         className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
         style={{
@@ -134,8 +200,33 @@ export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
           </p>
         </div>
 
-        {/* Center PIN Pad */}
-        <div className="my-6 flex flex-1 flex-col items-center justify-center">
+        {/* Center Fingerprint Trigger + PIN Pad */}
+        <div className="my-5 flex flex-1 flex-col items-center justify-center">
+          {showBiometricButton ? (
+            <button
+              type="button"
+              data-testid="biometric-unlock-btn"
+              onClick={() => void handleBiometricUnlock()}
+              disabled={isLockedOut || biometricWaiting || checking || exiting}
+              aria-label="Unlock with fingerprint"
+              className={cn(
+                'mb-4 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-brand/30 bg-brand-soft px-4 py-2 text-xs font-bold text-brand paisa-press cursor-pointer disabled:opacity-40 disabled:pointer-events-none',
+                biometricWaiting && 'paisa-biometric-pulse'
+              )}
+            >
+              <Fingerprint className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{biometricWaiting ? 'Waiting for fingerprint…' : 'Unlock with fingerprint'}</span>
+            </button>
+          ) : biometricNotice ? (
+            <p
+              data-testid="biometric-auto-disabled-notice"
+              role="status"
+              className="mb-3 rounded-full border border-warning/30 bg-warning-soft px-3.5 py-1.5 text-xs font-semibold text-warning"
+            >
+              {biometricNotice}
+            </p>
+          ) : null}
+
           <PinPad
             value={pin}
             onChange={(next) => {
@@ -143,7 +234,7 @@ export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
               if (error && !isLockedOut) setError(null);
             }}
             onComplete={(entered) => void handlePinComplete(entered)}
-            disabled={isLockedOut || checking || shaking}
+            disabled={isLockedOut || checking || exiting}
             shaking={shaking}
             error={statusError}
             helper={
@@ -151,19 +242,19 @@ export function LockScreen({ onUnlock, onResetDevice }: LockScreenProps) {
                 ? `${LOCK_MAX_ATTEMPTS - lockout.failedAttempts} attempts remaining`
                 : null
             }
-            enableKeyboard={!resetOpen}
           />
         </div>
 
-        {/* Bottom Escape Hatch */}
-        <div className="flex justify-center">
+        {/* Footer Reset Link */}
+        <div className="flex flex-col items-center gap-1 text-center">
           <button
             type="button"
             onClick={() => setResetOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer whitespace-nowrap"
+            disabled={exiting}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
           >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Forgot PIN? Reset device</span>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Forgot PIN? Reset this device</span>
           </button>
         </div>
       </div>

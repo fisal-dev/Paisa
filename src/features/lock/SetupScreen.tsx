@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Link2,
   Loader2,
@@ -12,6 +13,7 @@ import {
 import { Button, Card } from '@/components/ui';
 import { SyncBadge } from '@/features/sync/SyncBadge';
 import { api, ApiError, saveStoredCredentials, type ApiCredentials } from '@/lib/api';
+import { isPlatformBiometricAvailable, registerBiometricCredential } from './biometric';
 import { PinPad } from './PinPad';
 import { clearLockoutState, savePin } from './storage';
 
@@ -19,7 +21,7 @@ export interface SetupScreenProps {
   onSetupComplete: () => void;
 }
 
-type SetupStep = 'credentials' | 'pin-create' | 'pin-confirm';
+type SetupStep = 'credentials' | 'pin-create' | 'pin-confirm' | 'biometric-offer';
 
 function triggerShakeVibration(): void {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -33,6 +35,7 @@ function triggerShakeVibration(): void {
 
 export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
   const [step, setStep] = useState<SetupStep>('credentials');
+  const [stepDir, setStepDir] = useState<'forward' | 'back'>('forward');
   const [apiUrl, setApiUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -46,6 +49,13 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
   const [pinError, setPinError] = useState<string | null>(null);
   const [shaking, setShaking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [enablingBiometric, setEnablingBiometric] = useState(false);
+  const [biometricError, setBiometricError] = useState<string | null>(null);
+
+  const goToStep = (next: SetupStep, dir: 'forward' | 'back') => {
+    setStepDir(dir);
+    setStep(next);
+  };
 
   const triggerPinShake = (message: string) => {
     setPinError(message);
@@ -93,7 +103,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
       setPinDraft('');
       setFirstPin('');
       setPinError(null);
-      setStep('pin-create');
+      goToStep('pin-create', 'forward');
     } catch (err) {
       if (err instanceof ApiError) {
         setCredError(err.message);
@@ -110,7 +120,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     setPinError(null);
     window.setTimeout(() => {
       setPinDraft('');
-      setStep('pin-confirm');
+      goToStep('pin-confirm', 'forward');
     }, 140);
   };
 
@@ -121,7 +131,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     }
 
     if (!verifiedCreds) {
-      setStep('credentials');
+      goToStep('credentials', 'back');
       return;
     }
 
@@ -130,11 +140,35 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
       saveStoredCredentials(verifiedCreds);
       await savePin(pin);
       clearLockoutState();
-      onSetupComplete();
+      const canBiometric = await isPlatformBiometricAvailable();
+      if (canBiometric) {
+        setBiometricError(null);
+        goToStep('biometric-offer', 'forward');
+      } else {
+        onSetupComplete();
+      }
     } catch {
       triggerPinShake('Could not save PIN on this device. Please retry.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleEnableBiometric = async () => {
+    if (enablingBiometric) return;
+    setEnablingBiometric(true);
+    setBiometricError(null);
+    try {
+      await registerBiometricCredential();
+      onSetupComplete();
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Fingerprint setup was cancelled. You can enable it anytime in Settings.'
+          : 'Could not enable fingerprint right now. You can turn it on later in Settings.';
+      setBiometricError(msg);
+    } finally {
+      setEnablingBiometric(false);
     }
   };
 
@@ -172,7 +206,9 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
               ? 'Step 1 of 2 · Connect your private Google Sheet'
               : step === 'pin-create'
                 ? 'Step 2 of 2 · Create a 4-digit device PIN'
-                : 'Step 2 of 2 · Confirm your 4-digit PIN'}
+                : step === 'pin-confirm'
+                  ? 'Step 2 of 2 · Confirm your 4-digit PIN'
+                  : 'Optional · Faster unlock on this device'}
           </p>
 
           {/* Step progress bar */}
@@ -189,7 +225,12 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
         </div>
 
         {/* Main Step Area */}
-        <div className="my-6 flex-1 flex flex-col justify-center">
+        <div
+          key={step}
+          className={`my-6 flex-1 flex flex-col justify-center ${
+            stepDir === 'forward' ? 'paisa-step-forward' : 'paisa-step-back'
+          }`}
+        >
           {step === 'credentials' ? (
             <Card className="p-5">
               <form onSubmit={(e) => void handleTestConnection(e)} className="flex flex-col gap-4">
@@ -275,6 +316,60 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
                 </Button>
               </form>
             </Card>
+          ) : step === 'biometric-offer' ? (
+            <Card className="flex flex-col items-center p-6 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+                <Fingerprint className="h-7 w-7" aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 text-base font-bold text-ink-primary">
+                Also unlock with fingerprint?
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                Use your device&apos;s fingerprint or face sensor for quick unlock. Your 4-digit PIN
+                always remains available as a fallback, and nothing biometric leaves this device.
+              </p>
+
+              {biometricError ? (
+                <p
+                  role="alert"
+                  className="mt-3 w-full rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-xs font-semibold text-warning"
+                >
+                  {biometricError}
+                </p>
+              ) : null}
+
+              <div className="mt-5 flex w-full flex-col gap-2.5">
+                <Button
+                  type="button"
+                  size="lg"
+                  disabled={enablingBiometric}
+                  onClick={() => void handleEnableBiometric()}
+                  className="w-full"
+                >
+                  {enablingBiometric ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Setting up…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                      <span>Enable</span>
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="lg"
+                  disabled={enablingBiometric}
+                  onClick={onSetupComplete}
+                  className="w-full"
+                >
+                  Not now
+                </Button>
+              </div>
+            </Card>
           ) : (
             <div className="flex flex-col items-center">
               <div className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-income-soft px-3 py-1 text-xs font-semibold text-income">
@@ -314,9 +409,9 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
                       setPinError(null);
                       if (step === 'pin-confirm') {
                         setFirstPin('');
-                        setStep('pin-create');
+                        goToStep('pin-create', 'back');
                       } else {
-                        setStep('credentials');
+                        goToStep('credentials', 'back');
                       }
                     }}
                     disabled={saving}

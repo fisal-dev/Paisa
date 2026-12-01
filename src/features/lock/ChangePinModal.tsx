@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
 import { Button } from '@/components/ui';
+import { clearBiometricCredential } from './biometric';
 import { PinPad } from './PinPad';
 import { clearLockoutState, savePin, verifyPin } from './storage';
 
 export interface ChangePinModalProps {
   open: boolean;
   onClose: () => void;
+  onPinChanged?: () => void;
 }
 
 type ChangeStep = 'current' | 'new' | 'confirm' | 'done';
@@ -16,7 +18,7 @@ export function ChangePinModal(props: ChangePinModalProps) {
   return <ChangePinModalContent {...props} />;
 }
 
-function ChangePinModalContent({ onClose }: ChangePinModalProps) {
+function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
   const [step, setStep] = useState<ChangeStep>('current');
   const [draft, setDraft] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -87,6 +89,8 @@ function ChangePinModalContent({ onClose }: ChangePinModalProps) {
       try {
         await savePin(entered);
         clearLockoutState();
+        clearBiometricCredential();
+        onPinChanged?.();
         setStep('done');
         window.setTimeout(() => {
           onClose();
@@ -108,7 +112,7 @@ function ChangePinModalContent({ onClose }: ChangePinModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="change-pin-title"
@@ -117,7 +121,7 @@ function ChangePinModalContent({ onClose }: ChangePinModalProps) {
       }}
     >
       <div
-        className="max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[400px] sm:rounded-3xl"
+        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[400px] sm:rounded-3xl"
         style={{ paddingBottom: 'max(1.5rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >

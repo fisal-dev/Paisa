@@ -49,8 +49,9 @@
     U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-:root {
-  color-scheme: light dark;
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
 
   --bg-canvas: #eaf0f7;
   --bg-app: #f7f9fc;
@@ -89,10 +90,19 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --tabbar-height: 64px;
+
+  /* Motion tokens (CSS-only) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-press: 120ms;
+  --dur-small: 180ms;
+  --dur-surface: 240ms;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
     --bg-canvas: #050912;
     --bg-app: #0b1220;
     --bg-surface: #131d31;
@@ -125,6 +135,42 @@
     --shadow-fab: 0 12px 26px -4px rgba(0, 0, 0, 0.65), 0 4px 10px -2px rgba(79, 124, 214, 0.35);
     --shadow-shell: 0 0 0 1px rgba(148, 163, 184, 0.08), 0 24px 64px rgba(0, 0, 0, 0.6);
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #050912;
+  --bg-app: #0b1220;
+  --bg-surface: #131d31;
+  --bg-surface-muted: #1a2741;
+  --bg-surface-hover: #223354;
+  --bg-glass: rgba(19, 29, 49, 0.86);
+
+  --border-subtle: #1f2e4a;
+  --border-strong: #31466d;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --brand-navy: #1f3864;
+  --brand-navy-deep: #11203c;
+  --brand-primary: #4f7cd6;
+  --brand-primary-hover: #6490e6;
+  --brand-primary-soft: #1a2d52;
+  --brand-on-primary: #ffffff;
+
+  --income: #34d399;
+  --income-soft: #092a22;
+  --expense: #fb7185;
+  --expense-soft: #31121d;
+  --warning: #fbbf24;
+  --warning-soft: #2e2208;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 18px rgba(0, 0, 0, 0.24);
+  --shadow-fab: 0 12px 26px -4px rgba(0, 0, 0, 0.65), 0 4px 10px -2px rgba(79, 124, 214, 0.35);
+  --shadow-shell: 0 0 0 1px rgba(148, 163, 184, 0.08), 0 24px 64px rgba(0, 0, 0, 0.6);
 }
 
 @theme inline {
@@ -219,39 +265,340 @@
   -webkit-backdrop-filter: blur(14px);
 }
 
+/* Theme cross-fade (only active during explicit theme switch, instant under reduced motion) */
+.paisa-theme-transition,
+.paisa-theme-transition * {
+  transition-property: background-color, color, border-color !important;
+  transition-duration: 200ms !important;
+  transition-timing-function: var(--ease-out) !important;
+}
+
+/* Tactile press feedback (120ms, transform only) */
+.paisa-press {
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.paisa-press:active {
+  transform: scale(0.96);
+}
+
+/* Hover states strictly inside @media (hover: hover) to avoid sticky touch hovers */
+@media (hover: hover) {
+  .paisa-hover-muted:hover {
+    background-color: var(--bg-surface-muted);
+  }
+  .paisa-hover-brand:hover {
+    background-color: var(--brand-primary-hover);
+  }
+  .paisa-hover-expense:hover {
+    background-color: var(--expense-soft);
+  }
+}
+
+/* Interruptible Quick Add bottom sheet (240ms open / 180ms close) */
+.paisa-sheet-backdrop {
+  opacity: 0;
+  transition: opacity var(--dur-small) var(--ease-out);
+}
+.paisa-sheet-backdrop[data-state="open"] {
+  opacity: 1;
+  transition: opacity var(--dur-surface) var(--ease-out);
+}
+
+.paisa-sheet-panel {
+  transform: translateY(100%);
+  transition: transform var(--dur-small) var(--ease-out);
+}
+.paisa-sheet-panel[data-state="open"] {
+  transform: translateY(0);
+  transition: transform var(--dur-surface) var(--ease-out);
+}
+.paisa-sheet-panel[data-animating="true"] {
+  will-change: transform;
+}
+
+/* Modals: fade + scale 0.96 -> 1 over 180ms, origin center */
+@keyframes paisa-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes paisa-modal-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.paisa-backdrop-in {
+  animation: paisa-fade-in var(--dur-small) var(--ease-out) both;
+}
+
+.paisa-modal-in {
+  transform-origin: center;
+  animation: paisa-modal-enter var(--dur-small) var(--ease-out) both;
+}
+
+/* Toasts: slide up + fade in, fade out */
+@keyframes paisa-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.paisa-toast-in {
+  animation: paisa-toast-enter var(--dur-small) var(--ease-out) both;
+}
+
+/* Page switch: fade + move up 6px over 180ms (no exit animation) */
+@keyframes paisa-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.paisa-page-enter {
+  animation: paisa-page-in var(--dur-small) var(--ease-out) both;
+}
+
+/* Month / Year / Setup directional slide (12px + fade, 200ms) */
+@keyframes paisa-slide-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes paisa-slide-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.paisa-slide-next,
+.paisa-step-forward {
+  animation: paisa-slide-from-right 200ms var(--ease-out) both;
+}
+
+.paisa-slide-prev,
+.paisa-step-back {
+  animation: paisa-slide-from-left 200ms var(--ease-out) both;
+}
+
+/* List row enter (fade + 8px up, staggered 30ms for first 8 rows) */
+@keyframes paisa-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.paisa-row-enter {
+  animation: paisa-row-in var(--dur-small) var(--ease-out) both;
+  animation-delay: calc(var(--stagger, 0) * 30ms);
+}
+
+/* Deleted row height collapse (1fr -> 0fr + opacity over 180ms) */
+.paisa-row-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows var(--dur-small) var(--ease-out),
+    opacity var(--dur-small) var(--ease-out);
+}
+.paisa-row-collapse[data-collapsing="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.paisa-row-collapse > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Note field show/hide (grid-template-rows 0fr -> 1fr + opacity over 180ms) */
+.paisa-collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-small) var(--ease-out),
+    opacity var(--dur-small) var(--ease-out);
+}
+.paisa-collapse-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.paisa-collapse-grid > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Summary amount & Sync badge cross-fade (150ms) */
+@keyframes paisa-soft-fade {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.paisa-value-fade {
+  animation: paisa-soft-fade 150ms var(--ease-out) both;
+}
+
+.paisa-badge-fade {
+  animation: paisa-fade-in 150ms var(--ease-out) both;
+}
+
+/* Sliding segmented pill track */
+.paisa-pill-thumb {
+  transition: transform 200ms var(--ease-out);
+}
+
+/* Bottom tab bar sliding active pill (220ms ease-out) */
+.paisa-tab-pill {
+  transition: transform 220ms var(--ease-out);
+}
+
+/* Switch knob slide (160ms) */
+.paisa-switch-knob {
+  transition: transform 160ms var(--ease-out);
+}
+
+/* Category chip fade-in */
+.paisa-chip-fade {
+  animation: paisa-fade-in var(--dur-press) var(--ease-out) both;
+}
+
+/* Wrong PIN shake: ±6px three times over 300ms */
 @keyframes paisa-shake {
   0%,
   100% {
     transform: translateX(0);
   }
-  18% {
-    transform: translateX(-10px);
+  16% {
+    transform: translateX(-6px);
   }
-  36% {
-    transform: translateX(9px);
+  33% {
+    transform: translateX(6px);
   }
-  54% {
-    transform: translateX(-7px);
+  50% {
+    transform: translateX(-6px);
   }
-  72% {
-    transform: translateX(5px);
+  66% {
+    transform: translateX(6px);
   }
-  88% {
-    transform: translateX(-2px);
+  83% {
+    transform: translateX(-6px);
   }
 }
 
 .animate-paisa-shake {
-  animation: paisa-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  animation: paisa-shake 300ms var(--ease-in-out) both;
 }
 
+/* Biometric waiting soft pulse */
+@keyframes paisa-soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.58;
+  }
+}
+
+.paisa-biometric-pulse {
+  animation: paisa-soft-pulse 1.4s var(--ease-in-out) infinite;
+}
+
+/* Lock screen unlock fade-out (200ms) */
+@keyframes paisa-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.paisa-lock-fade-out {
+  animation: paisa-fade-out 200ms var(--ease-out) forwards;
+}
+
+/* Reduced motion: opacity fades only — no movement, shake, pulse, or stagger */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+  .paisa-theme-transition,
+  .paisa-theme-transition * {
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  }
+
+  .paisa-press:active {
+    transform: none !important;
+  }
+
+  .paisa-sheet-panel {
+    transform: none !important;
+    opacity: 0;
+    transition: opacity var(--dur-small) linear !important;
+  }
+  .paisa-sheet-panel[data-state="open"] {
+    opacity: 1;
+  }
+
+  .paisa-modal-in,
+  .paisa-toast-in,
+  .paisa-page-enter,
+  .paisa-slide-next,
+  .paisa-slide-prev,
+  .paisa-step-forward,
+  .paisa-step-back,
+  .paisa-row-enter {
+    animation-name: paisa-fade-in !important;
+    animation-duration: 150ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  .animate-paisa-shake,
+  .paisa-biometric-pulse {
+    animation: none !important;
+  }
+
+  .paisa-pill-thumb,
+  .paisa-tab-pill,
+  .paisa-switch-knob,
+  .paisa-row-collapse,
+  .paisa-collapse-grid {
+    transition-duration: 0.01ms !important;
   }
 }

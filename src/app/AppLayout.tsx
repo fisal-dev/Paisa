@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router';
 import { BarChart3, Home, Plus, Settings } from 'lucide-react';
 import { cn } from '@/components/ui';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
@@ -21,8 +21,30 @@ const NAV_TABS: readonly NavTab[] = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+function getActiveTabIndex(pathname: string): number {
+  if (pathname.startsWith('/year')) return 1;
+  if (pathname.startsWith('/settings')) return 2;
+  return 0;
+}
+
 function AppShell() {
   const { open, openQuickAdd } = useQuickAdd();
+  const location = useLocation();
+  const [sheetLoaded, setSheetLoaded] = useState(false);
+
+  // Track whether user has switched routes since initial unlock mount.
+  // Keeping first mount un-animated preserves CLS = 0 on unlock.
+  const [initialPath] = useState(location.pathname);
+  const [hasNavigated, setHasNavigated] = useState(false);
+
+  if (!hasNavigated && location.pathname !== initialPath) {
+    setHasNavigated(true);
+  }
+
+  // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible with 0 jump
+  if (open && !sheetLoaded) {
+    setSheetLoaded(true);
+  }
 
   // Warm the QuickAddSheet chunk gently after first paint so tapping '+' is instant
   useEffect(() => {
@@ -31,6 +53,8 @@ function AppShell() {
     }, 800);
     return () => window.clearTimeout(id);
   }, []);
+
+  const activeTabIndex = getActiveTabIndex(location.pathname);
 
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
@@ -75,7 +99,12 @@ function AppShell() {
             paddingRight: 'max(0.75rem, var(--safe-right))',
           }}
         >
-          <Outlet />
+          <div
+            key={location.pathname}
+            className={hasNavigated ? 'paisa-page-enter' : undefined}
+          >
+            <Outlet />
+          </div>
         </main>
 
         {/* Floating + Action Button anchored bottom-right inside the 480px column */}
@@ -90,7 +119,7 @@ function AppShell() {
               type="button"
               onClick={openQuickAdd}
               aria-label="Quick add entry"
-              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-on transition-transform duration-150 hover:bg-brand-hover active:scale-95 cursor-pointer"
+              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-on paisa-press paisa-hover-brand cursor-pointer"
               style={{ boxShadow: 'var(--shadow-fab)' }}
             >
               <Plus className="h-7 w-7 stroke-[2.5]" aria-hidden="true" />
@@ -98,13 +127,22 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Fixed Bottom Tab Bar */}
+        {/* Fixed Bottom Tab Bar with sliding active pill */}
         <nav
           aria-label="Primary navigation"
           className="paisa-glass fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[480px] border-t border-border-subtle sm:border-x"
           style={{ paddingBottom: 'var(--safe-bottom)' }}
         >
-          <div className="grid h-16 grid-cols-3 items-center px-2">
+          <div className="relative grid h-16 grid-cols-3 items-center px-2">
+            {/* Sliding active pill indicator (220ms ease-out) */}
+            <div
+              aria-hidden="true"
+              className="paisa-tab-pill pointer-events-none absolute top-[10px] left-2 flex w-[calc((100%-1rem)/3)] justify-center"
+              style={{ transform: `translateX(${activeTabIndex * 100}%)` }}
+            >
+              <span className="h-7 w-12 rounded-full bg-brand-soft" />
+            </div>
+
             {NAV_TABS.map(({ to, label, end, icon: Icon }) => (
               <NavLink
                 key={to}
@@ -112,32 +150,21 @@ function AppShell() {
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold',
-                    isActive
-                      ? 'text-brand'
-                      : 'text-ink-muted hover:text-ink-primary'
+                    'relative z-10 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold paisa-press transition-opacity duration-180',
+                    isActive ? 'text-brand' : 'text-ink-muted'
                   )
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    <span
-                      className={cn(
-                        'flex h-7 w-12 items-center justify-center rounded-full',
-                        isActive && 'bg-brand-soft'
-                      )}
-                    >
-                      <Icon className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <span>{label}</span>
-                  </>
-                )}
+                <span className="flex h-7 w-12 items-center justify-center">
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <span>{label}</span>
               </NavLink>
             ))}
           </div>
         </nav>
 
-        {open ? (
+        {sheetLoaded ? (
           <Suspense fallback={null}>
             <QuickAddSheet />
           </Suspense>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLock } from './LockContext';
 import { LockScreen } from './LockScreen';
 
@@ -14,6 +14,28 @@ function GateFallback() {
 
 export function LockGate({ children }: { children: ReactNode }) {
   const { status, unlock, completeSetup, resetDevice } = useLock();
+  const [fadingLock, setFadingLock] = useState(false);
+  const fadeTimerRef = useRef<number | null>(null);
+
+  const handleUnlock = useCallback(() => {
+    setFadingLock(true);
+    unlock();
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+    }
+    fadeTimerRef.current = window.setTimeout(() => {
+      setFadingLock(false);
+      fadeTimerRef.current = null;
+    }, 220);
+  }, [unlock]);
+
+  useEffect(() => {
+    return () => {
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+      }
+    };
+  }, []);
 
   if (status === 'setup') {
     return (
@@ -24,8 +46,15 @@ export function LockGate({ children }: { children: ReactNode }) {
   }
 
   if (status === 'locked') {
-    return <LockScreen onUnlock={unlock} onResetDevice={resetDevice} />;
+    return <LockScreen onUnlock={handleUnlock} onResetDevice={resetDevice} />;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      {fadingLock ? (
+        <LockScreen exiting onUnlock={handleUnlock} onResetDevice={resetDevice} />
+      ) : null}
+    </>
+  );
 }

@@ -25,9 +25,10 @@ export function UndoToast() {
       style={{ top: 'calc(var(--safe-top) + 0.5rem)' }}
     >
       <div
+        key={toast.id}
         role="status"
         aria-live="polite"
-        className="pointer-events-auto flex min-h-[48px] items-center justify-between gap-2 rounded-2xl border border-slate-700/60 bg-slate-900 pl-3.5 pr-1 text-white shadow-xl dark:border-border-strong dark:bg-surface"
+        className="paisa-toast-in pointer-events-auto flex min-h-[48px] items-center justify-between gap-2 rounded-2xl border border-slate-700/60 bg-slate-900 pl-3.5 pr-1 text-white shadow-xl dark:border-border-strong dark:bg-surface"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 py-2">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />

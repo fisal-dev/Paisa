@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Button, cn } from '@/components/ui';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
-import { daysAgoIST, formatShortDate, todayIST, yesterdayIST } from '@/lib/dates';
+import { formatShortDate } from '@/lib/dates';
 import {
   db,
   restoreEntryLocal,
@@ -21,6 +21,7 @@ import {
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
+import { useLiveISTClock } from '@/lib/useLiveISTClock';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
 import type { Category, EntryType } from '@/lib/types';
 import { useQuickAdd } from './QuickAddContext';
@@ -31,10 +32,49 @@ const KEYPAD_TOP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
 export function QuickAddSheet() {
   const { open, editingEntry, closeSheet, showToast } = useQuickAdd();
-  if (!open) return null;
+  const [rendered, setRendered] = useState(open);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [animating, setAnimating] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setRendered(true);
+      setAnimating(true);
+    } else {
+      setSheetVisible(false);
+      setAnimating(true);
+    }
+  }
+
+  useEffect(() => {
+    if (open) {
+      const raf = window.requestAnimationFrame(() => {
+        setSheetVisible(true);
+      });
+      const done = window.setTimeout(() => setAnimating(false), 260);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.clearTimeout(done);
+      };
+    }
+
+    if (!rendered) return;
+    const hideTimer = window.setTimeout(() => {
+      setRendered(false);
+      setAnimating(false);
+    }, 190);
+    return () => window.clearTimeout(hideTimer);
+  }, [open, rendered]);
+
+  if (!rendered) return null;
+
   return (
     <QuickAddSheetContent
-      key={editingEntry ? editingEntry.id : 'new'}
+      open={open}
+      sheetVisible={sheetVisible}
+      animating={animating}
       editingEntry={editingEntry}
       closeSheet={closeSheet}
       showToast={showToast}
@@ -43,17 +83,24 @@ export function QuickAddSheet() {
 }
 
 interface QuickAddSheetContentProps {
+  open: boolean;
+  sheetVisible: boolean;
+  animating: boolean;
   editingEntry: ReturnType<typeof useQuickAdd>['editingEntry'];
   closeSheet: () => void;
   showToast: ReturnType<typeof useQuickAdd>['showToast'];
 }
 
 function QuickAddSheetContent({
+  open,
+  sheetVisible,
+  animating,
   editingEntry,
   closeSheet,
   showToast,
 }: QuickAddSheetContentProps) {
   const isEditMode = editingEntry !== null;
+  const { today, yesterday, cutoff30Days } = useLiveISTClock();
 
   const [type, setType] = useState<EntryType>(() => editingEntry?.type ?? 'expense');
   const [amountDigits, setAmountDigits] = useState(() =>
@@ -61,12 +108,49 @@ function QuickAddSheetContent({
   );
   const [category, setCategory] = useState(() => editingEntry?.category ?? '');
   const [item, setItem] = useState(() => editingEntry?.item ?? '');
-  const [date, setDate] = useState(() => editingEntry?.date || todayIST());
+  const [pickedDate, setPickedDate] = useState<string | null>(() =>
+    editingEntry?.date ? editingEntry.date : null
+  );
+  const date = pickedDate ?? today;
+  const setDate = (next: string) => setPickedDate(next);
   const [note, setNote] = useState(() => editingEntry?.note ?? '');
   const [showNote, setShowNote] = useState(() => Boolean(editingEntry?.note));
   const [addedCount, setAddedCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [newlyCreatedCategory, setNewlyCreatedCategory] = useState<string | null>(null);
+  const [prevSessionKey, setPrevSessionKey] = useState<string>(
+    () => `${open ? '1' : '0'}:${editingEntry?.id ?? 'new'}`
+  );
+
+  // Reset form state smoothly when opening a new session or switching edited entry
+  // without unmounting the sheet DOM node (keeps mid-close reopen interruptible & fast).
+  const sessionKey = `${open ? '1' : '0'}:${editingEntry?.id ?? 'new'}`;
+  if (sessionKey !== prevSessionKey) {
+    setPrevSessionKey(sessionKey);
+    if (open) {
+      if (editingEntry) {
+        setType(editingEntry.type);
+        setAmountDigits(editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : '');
+        setCategory(editingEntry.category);
+        setItem(editingEntry.item);
+        setPickedDate(editingEntry.date || null);
+        setNote(editingEntry.note);
+        setShowNote(Boolean(editingEntry.note));
+        setAddedCount(0);
+      } else {
+        setType('expense');
+        setAmountDigits('');
+        setCategory('');
+        setItem('');
+        setPickedDate(null);
+        setNote('');
+        setShowNote(false);
+        setAddedCount(0);
+      }
+      setNewlyCreatedCategory(null);
+    }
+  }
 
   // Every category name (both types, incl. archived) — names must be unique
   const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
@@ -79,10 +163,16 @@ function QuickAddSheetContent({
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const setCategoryRowEl = useDesktopHorizontalScroll();
   const setSuggestionRowEl = useDesktopHorizontalScroll();
+  const chipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const today = todayIST();
-  const yesterday = yesterdayIST();
-  const cutoff30Days = daysAgoIST(30);
+  // Scroll newly created category chip into view once rendered
+  useEffect(() => {
+    if (!newlyCreatedCategory) return;
+    const el = chipRefs.current.get(newlyCreatedCategory);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [newlyCreatedCategory, allCategories]);
 
   // Categories for chosen type, sorted by most used in the last 30 days
   const sortedCategories = useLiveQuery(async (): Promise<Category[]> => {
@@ -191,6 +281,7 @@ function QuickAddSheetContent({
 
   // Keyboard support for desktop convenience when not typing in Item/Note/Date
   useEffect(() => {
+    if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (newCategoryOpen) return;
       if (event.key === 'Escape') {
@@ -221,7 +312,7 @@ function QuickAddSheetContent({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeSheet, newCategoryOpen]);
+  }, [open, closeSheet, newCategoryOpen]);
 
   const handleTypeChange = (nextType: EntryType) => {
     if (nextType === type) return;
@@ -317,14 +408,20 @@ function QuickAddSheetContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px] overscroll-contain"
+      data-state={sheetVisible ? 'open' : 'closed'}
+      className={cn(
+        'paisa-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px] overscroll-contain',
+        !sheetVisible && 'pointer-events-none'
+      )}
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-add-heading"
       onClick={closeSheet}
     >
       <div
-        className="flex w-full max-w-[480px] flex-col rounded-t-3xl border-t border-border-subtle bg-surface shadow-2xl overscroll-contain"
+        data-state={sheetVisible ? 'open' : 'closed'}
+        data-animating={animating ? 'true' : undefined}
+        className="paisa-sheet-panel flex w-full max-w-[480px] flex-col rounded-t-3xl border-t border-border-subtle bg-surface shadow-2xl overscroll-contain"
         style={{
           maxHeight: 'calc(100dvh - var(--safe-top) - 0.5rem)',
           paddingBottom: 'max(0.875rem, calc(0.75rem + var(--safe-bottom)))',
@@ -342,22 +439,27 @@ function QuickAddSheetContent({
               {isEditMode ? 'Edit entry' : addedCount > 0 ? 'Add another entry' : 'Quick Add'}
             </h2>
 
-            {/* Expense / Income Segmented Toggle */}
+            {/* Expense / Income Sliding Segmented Toggle */}
             <div
               role="tablist"
               aria-label="Entry type"
-              className="inline-flex shrink-0 rounded-xl border border-border-subtle bg-surface-muted p-0.5"
+              className="relative grid shrink-0 grid-cols-2 rounded-xl border border-border-subtle bg-surface-muted p-0.5"
             >
+              <div
+                aria-hidden="true"
+                className="paisa-pill-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-lg bg-surface shadow-xs"
+                style={{
+                  transform: type === 'income' ? 'translateX(100%)' : 'translateX(0%)',
+                }}
+              />
               <button
                 type="button"
                 role="tab"
                 aria-selected={type === 'expense'}
                 onClick={() => handleTypeChange('expense')}
                 className={cn(
-                  'min-h-[44px] rounded-lg px-3 text-xs font-bold cursor-pointer whitespace-nowrap',
-                  type === 'expense'
-                    ? 'bg-surface text-expense shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
+                  'relative z-10 min-h-[44px] rounded-lg px-3 text-xs font-bold paisa-press transition-opacity duration-150 cursor-pointer whitespace-nowrap',
+                  type === 'expense' ? 'text-expense' : 'text-ink-muted'
                 )}
               >
                 Expense
@@ -368,10 +470,8 @@ function QuickAddSheetContent({
                 aria-selected={type === 'income'}
                 onClick={() => handleTypeChange('income')}
                 className={cn(
-                  'min-h-[44px] rounded-lg px-3 text-xs font-bold cursor-pointer whitespace-nowrap',
-                  type === 'income'
-                    ? 'bg-surface text-income shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
+                  'relative z-10 min-h-[44px] rounded-lg px-3 text-xs font-bold paisa-press transition-opacity duration-150 cursor-pointer whitespace-nowrap',
+                  type === 'income' ? 'text-income' : 'text-ink-muted'
                 )}
               >
                 Income
@@ -435,10 +535,11 @@ function QuickAddSheetContent({
           {/* Category Chips (sorted by most used in last 30 days) */}
           <div className="mt-2.5">
             <div
+              key={type}
               ref={setCategoryRowEl}
               role="radiogroup"
               aria-label="Category"
-              className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]"
+              className="paisa-chip-fade no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]"
             >
               {sortedCategories.map((cat) => {
                 const selected = category === cat.name;
@@ -446,15 +547,20 @@ function QuickAddSheetContent({
                 return (
                   <button
                     key={cat.name}
+                    ref={(el) => {
+                      if (el) chipRefs.current.set(cat.name, el);
+                      else chipRefs.current.delete(cat.name);
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={selected}
                     onClick={() => setCategory(cat.name)}
                     className={cn(
-                      'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-transform duration-100 active:scale-95 cursor-pointer',
+                      'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold paisa-press cursor-pointer',
+                      newlyCreatedCategory === cat.name && 'paisa-chip-fade',
                       selected
                         ? `${style.selectedBg} ${style.selectedBorder} ${style.selectedText} shadow-xs`
-                        : 'border-border-subtle bg-app text-ink-secondary hover:bg-surface-muted hover:text-ink-primary'
+                        : 'border-border-subtle bg-app text-ink-secondary paisa-hover-muted'
                     )}
                   >
                     {cat.icon ? (
@@ -538,18 +644,21 @@ function QuickAddSheetContent({
               </div>
             ) : null}
 
-            {/* Optional Note Field */}
-            {showNote ? (
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Note (optional, e.g. 6.94 Ltr)"
-                aria-label="Note"
-                maxLength={140}
-                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
-              />
-            ) : null}
+            {/* Optional Note Field (grid-template-rows 0fr -> 1fr + opacity over 180ms) */}
+            <div className="paisa-collapse-grid" data-open={showNote ? 'true' : 'false'}>
+              <div>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Note (optional, e.g. 6.94 Ltr)"
+                  aria-label="Note"
+                  maxLength={140}
+                  tabIndex={showNote ? 0 : -1}
+                  className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                />
+              </div>
+            </div>
 
             {/* Date Chips: Today / Yesterday / Pick */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -698,6 +807,7 @@ function QuickAddSheetContent({
             onSaved={(saved) => {
               setType(saved.type);
               setCategory(saved.name);
+              setNewlyCreatedCategory(saved.name);
             }}
           />
         </div>

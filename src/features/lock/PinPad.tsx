@@ -88,7 +88,7 @@ export function PinPad({
             <span
               key={index}
               className={cn(
-                'h-4 w-4 rounded-full border-2 transition-[transform,background-color,border-color] duration-150',
+                'h-4 w-4 rounded-full border-2 transition-[transform,opacity] duration-[120ms]',
                 error && shaking
                   ? 'border-expense bg-expense scale-105'
                   : filled
@@ -120,7 +120,7 @@ export function PinPad({
             disabled={disabled}
             onClick={() => pushDigit(digit)}
             aria-label={`Digit ${digit}`}
-            className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs transition-transform duration-100 hover:bg-surface-muted active:scale-92 active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
+            className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs paisa-press paisa-hover-muted active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
           >
             {digit}
           </button>
@@ -148,7 +148,7 @@ export function PinPad({
           disabled={disabled || value.length === 0}
           onClick={popDigit}
           aria-label="Delete last digit"
-          className="flex h-16 w-16 items-center justify-center rounded-2xl text-ink-secondary transition-transform duration-100 hover:bg-surface-muted hover:text-ink-primary active:scale-92 disabled:opacity-30 disabled:pointer-events-none select-none cursor-pointer"
+          className="flex h-16 w-16 items-center justify-center rounded-2xl text-ink-secondary paisa-press paisa-hover-muted disabled:opacity-30 disabled:pointer-events-none select-none cursor-pointer"
         >
           <Delete className="h-6 w-6" aria-hidden="true" />
         </button>

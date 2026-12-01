@@ -63,7 +63,20 @@ export function YearPage() {
   );
 
   const [pickedYear, setPickedYear] = useState<number>(currentYear);
+  const [yearSlide, setYearSlide] = useState<{ dir: 'next' | 'prev' | null; seq: number }>({
+    dir: null,
+    seq: 0,
+  });
   const selectedYear = availableYears.includes(pickedYear) ? pickedYear : currentYear;
+
+  const selectYearWithSlide = (nextYear: number) => {
+    if (nextYear === selectedYear) return;
+    setYearSlide((prev) => ({
+      dir: nextYear > selectedYear ? 'next' : 'prev',
+      seq: prev.seq + 1,
+    }));
+    setPickedYear(nextYear);
+  };
 
   const analytics = useMemo(
     () => selectYearAnalytics(allEntries, selectedYear, allCategories),
@@ -101,7 +114,7 @@ export function YearPage() {
             disabled={!canGoPrev}
             onClick={() => {
               const prev = availableYears[yearIndex - 1];
-              if (prev !== undefined) setPickedYear(prev);
+              if (prev !== undefined) selectYearWithSlide(prev);
             }}
             aria-label="Previous year"
           >
@@ -123,7 +136,7 @@ export function YearPage() {
             disabled={!canGoNext}
             onClick={() => {
               const next = availableYears[yearIndex + 1];
-              if (next !== undefined) setPickedYear(next);
+              if (next !== undefined) selectYearWithSlide(next);
             }}
             aria-label="Next year"
           >
@@ -162,7 +175,7 @@ export function YearPage() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setPickedYear(y)}
+                onClick={() => selectYearWithSlide(y)}
                 className={cn(
                   'min-h-[44px] shrink-0 rounded-full border px-4 font-mono text-xs font-bold tabular-money cursor-pointer whitespace-nowrap',
                   active
@@ -177,8 +190,16 @@ export function YearPage() {
         </div>
       ) : null}
 
-      {/* 5 KPI Cards (2×2 grid + full-width Avg Monthly Spend card) */}
-      <section aria-label="Annual key metrics" className="grid grid-cols-2 gap-2.5 min-[360px]:gap-3">
+      {/* Directional slide for KPI cards on year switch */}
+      <section
+        key={`kpis-${selectedYear}-${yearSlide.seq}`}
+        aria-label="Annual key metrics"
+        className={cn(
+          'grid grid-cols-2 gap-2.5 min-[360px]:gap-3',
+          yearSlide.dir === 'next' && 'paisa-slide-next',
+          yearSlide.dir === 'prev' && 'paisa-slide-prev'
+        )}
+      >
         <Card data-testid="kpi-income" className="min-w-0 p-3.5 min-[360px]:p-4">
           <p className="truncate text-xs font-semibold text-ink-muted">Total income</p>
           <p className="mt-1 truncate whitespace-nowrap font-mono text-base min-[360px]:text-lg font-extrabold text-income tabular-money">

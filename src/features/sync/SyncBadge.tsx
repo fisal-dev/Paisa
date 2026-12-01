@@ -7,7 +7,7 @@ export function SyncBadge() {
 
   if (status === 'not_configured') {
     return (
-      <Badge tone="neutral" aria-live="polite" className="shrink-0">
+      <Badge key="not_configured" tone="neutral" aria-live="polite" className="paisa-badge-fade shrink-0">
         <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Not set up</span>
       </Badge>
@@ -16,7 +16,7 @@ export function SyncBadge() {
 
   if (status === 'offline') {
     return (
-      <Badge tone="warning" aria-live="polite" className="shrink-0">
+      <Badge key="offline" tone="warning" aria-live="polite" className="paisa-badge-fade shrink-0">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="tabular-money whitespace-nowrap">
           {pendingCount > 0 ? `Offline · ${pendingCount}` : 'Offline'}
@@ -28,11 +28,12 @@ export function SyncBadge() {
   if (status === 'error') {
     return (
       <button
+        key="error"
         type="button"
         onClick={() => void syncNow()}
         title={lastError ?? 'Sync failed. Tap to retry.'}
         aria-label="Sync error. Tap to retry."
-        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-2"
+        className="paisa-badge-fade paisa-press inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-2"
       >
         <Badge tone="expense" aria-live="polite">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -45,11 +46,12 @@ export function SyncBadge() {
   if (status === 'pending' || isSyncing) {
     return (
       <button
+        key={isSyncing ? 'syncing' : 'pending'}
         type="button"
         onClick={() => void syncNow()}
         disabled={isSyncing}
         aria-label={isSyncing ? 'Syncing with Google Sheet' : `${pendingCount} changes pending sync`}
-        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer disabled:cursor-default"
+        className="paisa-badge-fade paisa-press inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer disabled:cursor-default"
       >
         <Badge tone="brand" aria-live="polite">
           <RefreshCw
@@ -66,10 +68,11 @@ export function SyncBadge() {
 
   return (
     <button
+      key="synced"
       type="button"
       onClick={() => void syncNow()}
       aria-label="Synced with Google Sheet. Tap to sync now."
-      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer"
+      className="paisa-badge-fade paisa-press inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer"
     >
       <Badge tone="income" aria-live="polite">
         <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

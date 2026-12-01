@@ -1,6 +1,8 @@
 import { clearStoredCredentials, getStoredCredentials } from '@/lib/api';
 import { db } from '@/lib/db';
 import { clearWarmHomeCache } from '@/lib/homeCache';
+import { clearThemePreference } from '@/lib/theme';
+import { clearBiometricCredential } from './biometric';
 
 export const PIN_STORAGE_KEY = 'paisa.pin';
 export const LOCKOUT_STORAGE_KEY = 'paisa.lockout';
@@ -147,6 +149,8 @@ export async function resetDeviceData(): Promise<void> {
   clearStoredCredentials();
   clearStoredPin();
   clearLockoutState();
+  clearBiometricCredential();
+  clearThemePreference();
   clearWarmHomeCache();
   await db.transaction(
     'rw',

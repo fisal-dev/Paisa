@@ -137,7 +137,7 @@ function RecurringFormModalContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="recurring-modal-title"
@@ -146,7 +146,7 @@ function RecurringFormModalContent({
       }}
     >
       <div
-        className="max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
+        className="paisa-modal-in max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
         style={{ paddingBottom: 'max(1.25rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -595,7 +595,7 @@ export function RecurringSection() {
                       >
                         <span
                           className={cn(
-                            'h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
+                            'paisa-switch-knob h-4 w-4 rounded-full bg-white shadow-xs',
                             rule.active ? 'translate-x-4' : 'translate-x-0'
                           )}
                         />

@@ -10,14 +10,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary:
-    'bg-brand text-brand-on hover:bg-brand-hover active:scale-[0.98] shadow-sm',
+  primary: 'bg-brand text-brand-on paisa-hover-brand shadow-sm',
   secondary:
-    'bg-surface-muted text-ink-primary border border-border-subtle hover:bg-surface-hover active:scale-[0.98]',
-  ghost:
-    'bg-transparent text-ink-secondary hover:bg-surface-muted hover:text-ink-primary active:scale-[0.98]',
-  danger:
-    'bg-expense-soft text-expense hover:opacity-90 active:scale-[0.98]',
+    'bg-surface-muted text-ink-primary border border-border-subtle paisa-hover-muted',
+  ghost: 'bg-transparent text-ink-secondary paisa-hover-muted',
+  danger: 'bg-expense-soft text-expense paisa-hover-expense',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -38,7 +35,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-[transform,opacity] duration-150 cursor-pointer disabled:opacity-50 disabled:pointer-events-none select-none',
+        'inline-flex shrink-0 items-center justify-center whitespace-nowrap paisa-press cursor-pointer disabled:opacity-50 disabled:pointer-events-none select-none',
         variantClasses[variant],
         sizeClasses[size],
         className

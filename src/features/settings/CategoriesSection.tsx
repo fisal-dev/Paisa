@@ -157,22 +157,27 @@ export function CategoriesSection() {
         </Button>
       </div>
 
-      {/* Type Tabs */}
+      {/* Type Tabs with sliding pill (200ms ease-out) */}
       <div
         role="tablist"
         aria-label="Category type filter"
-        className="inline-flex w-full rounded-xl border border-border-subtle bg-surface-muted p-0.5"
+        className="relative grid w-full grid-cols-2 rounded-xl border border-border-subtle bg-surface-muted p-0.5"
       >
+        <div
+          aria-hidden="true"
+          className="paisa-pill-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-lg bg-surface shadow-xs"
+          style={{
+            transform: selectedType === 'income' ? 'translateX(100%)' : 'translateX(0%)',
+          }}
+        />
         <button
           type="button"
           role="tab"
           aria-selected={selectedType === 'expense'}
           onClick={() => setSelectedType('expense')}
           className={cn(
-            'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer tabular-money whitespace-nowrap',
-            selectedType === 'expense'
-              ? 'bg-surface text-ink-primary shadow-xs'
-              : 'text-ink-muted hover:text-ink-primary'
+            'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer tabular-money whitespace-nowrap',
+            selectedType === 'expense' ? 'text-ink-primary' : 'text-ink-muted'
           )}
         >
           Expense ({counts.expense})
@@ -183,10 +188,8 @@ export function CategoriesSection() {
           aria-selected={selectedType === 'income'}
           onClick={() => setSelectedType('income')}
           className={cn(
-            'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer tabular-money whitespace-nowrap',
-            selectedType === 'income'
-              ? 'bg-surface text-ink-primary shadow-xs'
-              : 'text-ink-muted hover:text-ink-primary'
+            'relative z-10 min-h-[44px] flex-1 rounded-lg text-xs font-bold paisa-press cursor-pointer tabular-money whitespace-nowrap',
+            selectedType === 'income' ? 'text-ink-primary' : 'text-ink-muted'
           )}
         >
           Income ({counts.income})

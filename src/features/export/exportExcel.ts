@@ -7,6 +7,17 @@ type WorkSheet = import('xlsx').WorkSheet;
 
 const INR_NUM_FMT = '₹#,##0';
 const PCT_NUM_FMT = '0.0%';
+const DATE_NUM_FMT = 'dd-mmm-yyyy';
+
+function parseDateForExcel(dateStr: string): Date | string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!m) return dateStr;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isInteger(y) || !Number.isInteger(mo) || !Number.isInteger(d)) return dateStr;
+  return new Date(Date.UTC(y, mo - 1, d));
+}
 
 export function getYearExportFilename(year: number): string {
   return `Paisa_${year}.xlsx`;
@@ -28,7 +39,7 @@ function applyColumnFormats(
       const c = Number(colKey);
       const addr = XLSX.utils.encode_cell({ r, c });
       const cell = ws[addr] as { t?: string; z?: string } | undefined;
-      if (cell && cell.t === 'n') {
+      if (cell && (cell.t === 'n' || cell.t === 'd')) {
         cell.z = numFmt;
       }
     }
@@ -42,13 +53,13 @@ function buildEntriesSheet(XLSX: XlsxModule, entries: readonly Entry[]): WorkShe
       : a.createdAt.localeCompare(b.createdAt)
   );
 
-  const aoa: Array<Array<string | number>> = [
+  const aoa: Array<Array<string | number | Date>> = [
     ['Date', 'Type', 'Category', 'Item', 'Amount ₹', 'Note'],
   ];
 
   for (const e of sorted) {
     aoa.push([
-      e.date,
+      parseDateForExcel(e.date),
       e.type === 'income' ? 'Income' : 'Expense',
       e.category,
       e.item,
@@ -57,7 +68,7 @@ function buildEntriesSheet(XLSX: XlsxModule, entries: readonly Entry[]): WorkShe
     ]);
   }
 
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true, UTC: true });
   ws['!cols'] = [
     { wch: 13 }, // Date
     { wch: 10 }, // Type
@@ -66,7 +77,7 @@ function buildEntriesSheet(XLSX: XlsxModule, entries: readonly Entry[]): WorkShe
     { wch: 15 }, // Amount ₹
     { wch: 28 }, // Note
   ];
-  applyColumnFormats(XLSX, ws, sorted.length, { 4: INR_NUM_FMT });
+  applyColumnFormats(XLSX, ws, sorted.length, { 0: DATE_NUM_FMT, 4: INR_NUM_FMT });
   return ws;
 }
 
@@ -88,7 +99,7 @@ function buildMonthlySheetForYear(
     else bucket.expense += e.amount;
   }
 
-  const aoa: Array<Array<string | number>> = [
+  const aoa: Array<Array<string | number | null>> = [
     ['Month', 'Income', 'Expenses', 'Balance', 'Spent %'],
   ];
 
@@ -100,7 +111,7 @@ function buildMonthlySheetForYear(
     const inc = Math.round(bucket.income);
     const exp = Math.round(bucket.expense);
     const bal = inc - exp;
-    const spentRatio = inc > 0 ? exp / inc : exp > 0 ? 1 : 0;
+    const spentRatio = inc > 0 ? exp / inc : null;
 
     totalIncome += inc;
     totalExpenses += exp;
@@ -109,8 +120,7 @@ function buildMonthlySheetForYear(
   }
 
   const totalBalance = totalIncome - totalExpenses;
-  const totalSpentRatio =
-    totalIncome > 0 ? totalExpenses / totalIncome : totalExpenses > 0 ? 1 : 0;
+  const totalSpentRatio = totalIncome > 0 ? totalExpenses / totalIncome : null;
   aoa.push(['TOTAL', totalIncome, totalExpenses, totalBalance, totalSpentRatio]);
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -152,7 +162,7 @@ function buildMonthlySheetAllYears(
     else bucket.expense += e.amount;
   }
 
-  const aoa: Array<Array<string | number>> = [
+  const aoa: Array<Array<string | number | null>> = [
     ['Month', 'Income', 'Expenses', 'Balance', 'Spent %'],
   ];
 
@@ -164,7 +174,7 @@ function buildMonthlySheetAllYears(
     const inc = Math.round(bucket.income);
     const exp = Math.round(bucket.expense);
     const bal = inc - exp;
-    const spentRatio = inc > 0 ? exp / inc : exp > 0 ? 1 : 0;
+    const spentRatio = inc > 0 ? exp / inc : null;
 
     totalIncome += inc;
     totalExpenses += exp;
@@ -174,8 +184,7 @@ function buildMonthlySheetAllYears(
   }
 
   const totalBalance = totalIncome - totalExpenses;
-  const totalSpentRatio =
-    totalIncome > 0 ? totalExpenses / totalIncome : totalExpenses > 0 ? 1 : 0;
+  const totalSpentRatio = totalIncome > 0 ? totalExpenses / totalIncome : null;
   aoa.push(['TOTAL', totalIncome, totalExpenses, totalBalance, totalSpentRatio]);
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -280,7 +289,11 @@ function buildYearsSheet(
 }
 
 function triggerWorkbookDownload(XLSX: XlsxModule, wb: import('xlsx').WorkBook, filename: string): void {
-  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const arrayBuffer = XLSX.write(wb, {
+    bookType: 'xlsx',
+    type: 'array',
+    cellDates: true,
+  }) as ArrayBuffer;
   const blob = new Blob([arrayBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

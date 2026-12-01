@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -12,6 +13,16 @@ import {
 } from 'recharts';
 import { formatCompactINR, formatINR } from '@/lib/money';
 import type { CategorySpendItem, MonthlyBarPoint } from './selectors';
+
+let hasAnimatedYearBarsThisSession = false;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
 
 interface MonthlyTooltipPayloadItem {
   dataKey?: string;
@@ -65,6 +76,11 @@ export interface MonthlyBarChartProps {
 
 export function MonthlyBarChart({ data, onSelectMonth }: MonthlyBarChartProps) {
   const chartData = data.map((d) => ({ ...d }));
+  const [animateBars] = useState(() => !hasAnimatedYearBarsThisSession && !prefersReducedMotion());
+
+  useEffect(() => {
+    hasAnimatedYearBarsThisSession = true;
+  }, []);
 
   const handleBarClick = (_entry: unknown, index: number) => {
     const point = data[index];
@@ -119,7 +135,9 @@ export function MonthlyBarChart({ data, onSelectMonth }: MonthlyBarChartProps) {
             fill="#10b981"
             radius={[4, 4, 0, 0]}
             maxBarSize={12}
-            isAnimationActive={false}
+            isAnimationActive={animateBars}
+            animationDuration={400}
+            animationEasing="ease-out"
             className="cursor-pointer"
             onClick={handleBarClick}
           />
@@ -129,7 +147,9 @@ export function MonthlyBarChart({ data, onSelectMonth }: MonthlyBarChartProps) {
             fill="#f43f5e"
             radius={[4, 4, 0, 0]}
             maxBarSize={12}
-            isAnimationActive={false}
+            isAnimationActive={animateBars}
+            animationDuration={400}
+            animationEasing="ease-out"
             className="cursor-pointer"
             onClick={handleBarClick}
           />

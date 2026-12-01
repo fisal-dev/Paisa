@@ -1,37 +1,47 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChevronRight,
   Download,
+  Fingerprint,
   Info,
   KeyRound,
   Loader2,
   Lock,
+  Monitor,
+  Moon,
   RefreshCw,
   RotateCcw,
+  Sun,
 } from 'lucide-react';
 import pkg from '../../../package.json';
 import { Badge, Button, Card, cn } from '@/components/ui';
 import { exportAllToExcel } from '@/features/export';
+import {
+  clearBiometricCredential,
+  isBiometricEnabled,
+  isPlatformBiometricAvailable,
+  registerBiometricCredential,
+} from '@/features/lock/biometric';
 import { ChangePinModal } from '@/features/lock/ChangePinModal';
+import { ConfirmPinModal } from '@/features/lock/ConfirmPinModal';
 import { ResetDeviceModal } from '@/features/lock/ResetDeviceModal';
 import { useLock } from '@/features/lock/LockContext';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { useSync } from '@/features/sync/SyncContext';
+import { SyncedAgoText } from '@/features/sync/SyncedAgoText';
+import {
+  getThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from '@/lib/theme';
 import { CategoriesSection } from './CategoriesSection';
 import { RecurringSection } from './RecurringSection';
 
-function formatLastSynced(iso: string | null): string {
-  if (!iso) return 'Never synced';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return 'Recently';
-  return date.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
+const THEME_OPTIONS: readonly { value: ThemePreference; label: string; icon: typeof Monitor }[] = [
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+];
 
 export function SettingsPage() {
   const { lockNow, resetDevice } = useLock();
@@ -39,8 +49,45 @@ export function SettingsPage() {
   const { status, pendingCount, isSyncing, lastSyncedAt, lastError, syncNow } = useSync();
 
   const [changePinOpen, setChangePinOpen] = useState(false);
+  const [confirmBiometricOpen, setConfirmBiometricOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [exportingAll, setExportingAll] = useState(false);
+
+  const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(() => isBiometricEnabled());
+
+  useEffect(() => {
+    let active = true;
+    void isPlatformBiometricAvailable().then((available) => {
+      if (active) setBiometricAvailable(available);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleThemeChange = (next: ThemePreference) => {
+    setThemePref(next);
+    setThemePreference(next);
+  };
+
+  const handleBiometricToggle = () => {
+    if (biometricEnabled) {
+      clearBiometricCredential();
+      setBiometricEnabled(false);
+      showToast('Fingerprint unlock turned off');
+    } else {
+      setConfirmBiometricOpen(true);
+    }
+  };
+
+  const handleConfirmPinForBiometric = async () => {
+    await registerBiometricCredential();
+    setBiometricEnabled(true);
+    setConfirmBiometricOpen(false);
+    showToast('Fingerprint unlock enabled');
+  };
 
   const handleExportAll = async () => {
     if (exportingAll) return;
@@ -77,14 +124,60 @@ export function SettingsPage() {
             ? 'brand'
             : 'income';
 
+  const activeThemeIdx = Math.max(
+    0,
+    THEME_OPTIONS.findIndex((o) => o.value === themePref)
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-extrabold tracking-tight text-ink-primary">Settings</h1>
         <p className="mt-0.5 text-xs text-ink-muted">
-          Categories, recurring rules, sync, and device security.
+          Categories, recurring rules, appearance, sync, and device security.
         </p>
       </div>
+
+      {/* Appearance Section (System / Light / Dark sliding pill) */}
+      <section aria-label="Appearance" className="flex flex-col gap-3">
+        <div>
+          <h2 className="text-sm font-bold text-ink-primary">Appearance</h2>
+          <p className="text-xs text-ink-muted">Stored on this device only</p>
+        </div>
+        <Card className="p-2">
+          <div
+            role="radiogroup"
+            aria-label="Theme preference"
+            className="relative grid grid-cols-3 rounded-xl bg-surface-muted p-1"
+          >
+            <div
+              aria-hidden="true"
+              className="paisa-pill-thumb pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-surface shadow-sm"
+              style={{ transform: `translateX(${activeThemeIdx * 100}%)` }}
+            />
+            {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
+              const selected = themePref === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={`theme-option-${value}`}
+                  onClick={() => handleThemeChange(value)}
+                  className={cn(
+                    'relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-bold paisa-press cursor-pointer whitespace-nowrap',
+                    selected ? 'text-ink-primary' : 'text-ink-muted'
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      </section>
 
       {/* Categories CRUD, drag reorder, archive */}
       <CategoriesSection />
@@ -107,12 +200,11 @@ export function SettingsPage() {
         <Card padded={false} className="divide-y divide-border-subtle overflow-hidden">
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <span className="text-xs font-medium text-ink-muted">Last synced</span>
-            <span
+            <SyncedAgoText
+              lastSyncedAt={lastSyncedAt}
               data-testid="settings-last-synced"
-              className="font-mono text-xs font-semibold text-ink-primary tabular-money"
-            >
-              {formatLastSynced(lastSyncedAt)}
-            </span>
+              className="font-mono text-xs font-semibold text-ink-primary tabular-money whitespace-nowrap"
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -188,55 +280,99 @@ export function SettingsPage() {
       <section aria-label="Security" className="flex flex-col gap-3">
         <h2 className="text-sm font-bold text-ink-primary">Security</h2>
         <Card padded={false} className="divide-y divide-border-subtle overflow-hidden">
+          {biometricAvailable ? (
+            <div
+              data-testid="biometric-setting-row"
+              className="flex items-center justify-between gap-3 px-4 py-2.5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                  <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-ink-primary">
+                    Unlock with fingerprint
+                  </p>
+                  <p className="truncate text-xs text-ink-muted">
+                    PIN always stays available as fallback
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={biometricEnabled}
+                aria-label="Unlock with fingerprint"
+                data-testid="biometric-toggle"
+                onClick={handleBiometricToggle}
+                className="flex h-11 w-14 shrink-0 items-center justify-end cursor-pointer"
+              >
+                <span
+                  className={cn(
+                    'relative inline-flex h-7 w-12 items-center rounded-full p-1 transition-opacity duration-150',
+                    biometricEnabled ? 'bg-brand' : 'bg-border-strong'
+                  )}
+                >
+                  <span
+                    className="paisa-switch-knob h-5 w-5 rounded-full bg-white shadow-sm"
+                    style={{
+                      transform: biometricEnabled ? 'translateX(20px)' : 'translateX(0px)',
+                    }}
+                  />
+                </span>
+              </button>
+            </div>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setChangePinOpen(true)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-surface-muted cursor-pointer"
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-muted paisa-press cursor-pointer"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-muted text-ink-secondary">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-muted text-ink-secondary">
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="text-sm font-semibold text-ink-primary">Change PIN</p>
-                <p className="text-xs text-ink-muted">Update your 4-digit unlock PIN</p>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink-primary">Change PIN</p>
+                <p className="truncate text-xs text-ink-muted">Update your 4-digit unlock PIN</p>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={lockNow}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-surface-muted cursor-pointer"
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-muted paisa-press cursor-pointer"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-muted text-ink-secondary">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-muted text-ink-secondary">
                 <Lock className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="text-sm font-semibold text-ink-primary">Lock app now</p>
-                <p className="text-xs text-ink-muted">Auto-locks after 5 min in background</p>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink-primary">Lock app now</p>
+                <p className="truncate text-xs text-ink-muted">Auto-locks after 5 min in background</p>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={() => setResetOpen(true)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-expense-soft/60 cursor-pointer"
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-expense paisa-press cursor-pointer"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-expense-soft text-expense">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-expense-soft text-expense">
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="text-sm font-semibold text-expense">Reset this device</p>
-                <p className="text-xs text-ink-muted">Clears config, PIN, and local data</p>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-expense">Reset this device</p>
+                <p className="truncate text-xs text-ink-muted">Clears config, PIN, and local data</p>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 text-expense/70" aria-hidden="true" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-expense/70" aria-hidden="true" />
           </button>
         </Card>
       </section>
@@ -266,7 +402,18 @@ export function SettingsPage() {
         </Card>
       </section>
 
-      <ChangePinModal open={changePinOpen} onClose={() => setChangePinOpen(false)} />
+      <ConfirmPinModal
+        open={confirmBiometricOpen}
+        title="Confirm your PIN"
+        subtitle="Verify your current 4-digit PIN to enable fingerprint unlock"
+        onClose={() => setConfirmBiometricOpen(false)}
+        onVerified={handleConfirmPinForBiometric}
+      />
+      <ChangePinModal
+        open={changePinOpen}
+        onClose={() => setChangePinOpen(false)}
+        onPinChanged={() => setBiometricEnabled(false)}
+      />
       <ResetDeviceModal
         open={resetOpen}
         onClose={() => setResetOpen(false)}
