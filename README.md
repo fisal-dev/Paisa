@@ -11,7 +11,7 @@ Personal, offline-first salary and expense tracker PWA (single user, Indian Rupe
 ## Local Development
 
 ```bash
-npm instal
+npm install
 npm run dev
 ```
 
