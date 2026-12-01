@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui';
+import { sync } from '@/features/sync/syncEngine';
+import { db } from '@/lib/db';
 
 export interface ResetDeviceModalProps {
   open: boolean;
@@ -14,6 +17,21 @@ export function ResetDeviceModal({
   onConfirmReset,
 }: ResetDeviceModalProps) {
   const [resetting, setResetting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const pendingCount = useLiveQuery(
+    () => (open ? db.outbox.count() : Promise.resolve(0)),
+    [open],
+    0
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setSyncError(null);
+      setSyncing(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -26,6 +44,24 @@ export function ResetDeviceModal({
 
   if (!open) return null;
 
+  const handleSyncNow = async () => {
+    if (syncing || resetting) return;
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      const result = await sync();
+      if (!result.ok) {
+        if (result.skipped === 'offline') {
+          setSyncError('You appear to be offline. Connect to the internet and try again.');
+        } else if (result.error) {
+          setSyncError(result.error);
+        }
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const handleConfirm = async () => {
     setResetting(true);
     try {
@@ -35,6 +71,12 @@ export function ResetDeviceModal({
       setResetting(false);
     }
   };
+
+  const hasPending = pendingCount > 0;
+  const pendingWarningText =
+    pendingCount === 1
+      ? "1 change hasn't synced yet. It will be lost."
+      : `${pendingCount} changes haven't synced yet. They will be lost.`;
 
   return (
     <div
@@ -73,9 +115,39 @@ export function ResetDeviceModal({
         </h2>
         <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
           This removes your saved API URL, secret key, 4-digit PIN, and cached local
-          entries from this browser. Any unsynced offline entries will be lost, while
-          data already in your Google Sheet stays untouched.
+          entries from this browser. Data already synced to your Google Sheet stays
+          untouched.
         </p>
+
+        {/* Unsynced Outbox Warning */}
+        {hasPending ? (
+          <div
+            data-testid="reset-pending-warning"
+            role="alert"
+            className="mt-4 rounded-2xl border border-warning/30 bg-warning-soft p-3.5"
+          >
+            <p className="text-xs font-bold text-warning tabular-money">
+              {pendingWarningText}
+            </p>
+            {syncError ? (
+              <p className="mt-1 text-[11px] font-semibold text-expense">{syncError}</p>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleSyncNow()}
+              disabled={syncing || resetting}
+              className="mt-2.5 w-full"
+            >
+              {syncing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{syncing ? 'Syncing…' : 'Sync now'}</span>
+            </Button>
+          </div>
+        ) : null}
 
         <div className="mt-5 flex gap-2.5">
           <Button
@@ -92,7 +164,11 @@ export function ResetDeviceModal({
             onClick={() => void handleConfirm()}
             disabled={resetting}
           >
-            {resetting ? 'Resetting…' : 'Reset device'}
+            {resetting
+              ? 'Resetting…'
+              : hasPending
+                ? 'Reset anyway'
+                : 'Reset device'}
           </Button>
         </div>
       </div>
