@@ -328,28 +328,36 @@ export function getMeta(key: string): string | undefined {
   return metaMap.get(key);
 }
 
+// Referentially stable, non-throwing snapshot getters for React hooks so
+// locking never throws `LockedError` during render.
+const EMPTY_ENTRIES: Entry[] = Object.freeze([]) as unknown as Entry[];
+const EMPTY_CATEGORIES: Category[] = Object.freeze([]) as unknown as Category[];
+const EMPTY_RECURRING: RecurringRule[] = Object.freeze([]) as unknown as RecurringRule[];
+
+const entriesSnapshot = (): Entry[] => (activeKey ? entriesSnap : EMPTY_ENTRIES);
+const categoriesSnapshot = (): Category[] => (activeKey ? categoriesSnap : EMPTY_CATEGORIES);
+const recurringSnapshot = (): RecurringRule[] => (activeKey ? recurringSnap : EMPTY_RECURRING);
+const outboxCountSnapshot = (): number => (activeKey ? outboxSnap.length : 0);
+
 export function useEntries(): Entry[] {
-  return useSyncExternalStore(subscribeStore, getAllEntries, getAllEntries);
+  return useSyncExternalStore(subscribeStore, entriesSnapshot, entriesSnapshot);
 }
 
 export function useCategories(): Category[] {
-  return useSyncExternalStore(subscribeStore, getAllCategories, getAllCategories);
+  return useSyncExternalStore(subscribeStore, categoriesSnapshot, categoriesSnapshot);
 }
 
 export function useRecurring(): RecurringRule[] {
-  return useSyncExternalStore(subscribeStore, getAllRecurring, getAllRecurring);
+  return useSyncExternalStore(subscribeStore, recurringSnapshot, recurringSnapshot);
 }
 
 export function useOutboxCount(): number {
-  return useSyncExternalStore(subscribeStore, getOutboxCount, getOutboxCount);
+  return useSyncExternalStore(subscribeStore, outboxCountSnapshot, outboxCountSnapshot);
 }
 
 export function useMetaValue(key: string): string | undefined {
-  return useSyncExternalStore(
-    subscribeStore,
-    () => getMeta(key),
-    () => getMeta(key)
-  );
+  const getSnapshot = () => (activeKey ? metaMap.get(key) : undefined);
+  return useSyncExternalStore(subscribeStore, getSnapshot, getSnapshot);
 }
 
 /* ============================================================================

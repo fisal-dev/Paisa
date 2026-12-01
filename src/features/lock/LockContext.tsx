@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { isStoreUnlocked, lockEncryptedStore } from '@/lib/db';
 import { getDeviceRecord } from '@/lib/deviceRecord';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
@@ -61,9 +62,12 @@ export function LockProvider({ children }: { children: ReactNode }) {
       bgLockTimerRef.current = null;
     }
     hiddenAtRef.current = null;
+    // Unmount unlocked screens synchronously before wiping the in-memory store
+    flushSync(() => {
+      setUnlockedViaPin(false);
+      setStatus(isDeviceConfigured() ? 'locked' : 'setup');
+    });
     lockEncryptedStore();
-    setUnlockedViaPin(false);
-    setStatus(isDeviceConfigured() ? 'locked' : 'setup');
   }, []);
 
   // Immediate privacy cover on visibilitychange / pagehide + 60s background auto-lock
@@ -152,12 +156,14 @@ export function LockProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(bgLockTimerRef.current);
       bgLockTimerRef.current = null;
     }
-    await resetDeviceData();
     hiddenAtRef.current = null;
-    setWeakKey(false);
-    setJustMigrated(false);
-    setUnlockedViaPin(false);
-    setStatus('setup');
+    flushSync(() => {
+      setWeakKey(false);
+      setJustMigrated(false);
+      setUnlockedViaPin(false);
+      setStatus('setup');
+    });
+    await resetDeviceData();
   }, []);
 
   const clearJustMigrated = useCallback(() => {
