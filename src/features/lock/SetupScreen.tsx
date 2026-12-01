@@ -215,7 +215,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
                       if (credError) setCredError(null);
                     }}
                     disabled={testing}
-                    className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3.5 text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                    className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3.5 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
                   />
                 </div>
 
@@ -241,13 +241,13 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
                         if (credError) setCredError(null);
                       }}
                       disabled={testing}
-                      className="h-11 w-full rounded-xl border border-border-subtle bg-app pl-3.5 pr-11 font-mono text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-border-subtle bg-app pl-3.5 pr-12 font-mono text-base sm:text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowKey((s) => !s)}
                       aria-label={showKey ? 'Hide secret key' : 'Show secret key'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                      className="absolute right-0 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
                     >
                       {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -340,3 +340,5 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     </div>
   );
 }
+
+export default SetupScreen;

@@ -89,7 +89,7 @@ export function ResetDeviceModal({
       }}
     >
       <div
-        className="w-full max-w-[400px] rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl"
+        className="max-h-[calc(100dvh-var(--safe-top)-1.5rem)] w-full max-w-[400px] overflow-y-auto overscroll-contain rounded-3xl border border-border-subtle bg-surface p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -175,3 +175,5 @@ export function ResetDeviceModal({
     </div>
   );
 }
+
+export default ResetDeviceModal;

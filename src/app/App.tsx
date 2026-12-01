@@ -1,5 +1,6 @@
-import { LockGate, LockProvider } from '@/features/lock';
-import { SyncProvider } from '@/features/sync';
+import { LockGate } from '@/features/lock/LockGate';
+import { LockProvider } from '@/features/lock/LockContext';
+import { SyncProvider } from '@/features/sync/SyncContext';
 import { AppRoutes } from './routes';
 
 export function App() {

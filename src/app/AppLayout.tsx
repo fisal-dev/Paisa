@@ -1,13 +1,12 @@
+import { lazy, Suspense, useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { BarChart3, Home, Plus, Settings } from 'lucide-react';
 import { cn } from '@/components/ui';
-import {
-  QuickAddProvider,
-  QuickAddSheet,
-  UndoToast,
-  useQuickAdd,
-} from '@/features/quickAdd';
+import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
+import { UndoToast } from '@/features/quickAdd/UndoToast';
 import { SyncBadge } from '@/features/sync/SyncBadge';
+
+const QuickAddSheet = lazy(() => import('@/features/quickAdd/QuickAddSheet'));
 
 interface NavTab {
   to: string;
@@ -23,7 +22,15 @@ const NAV_TABS: readonly NavTab[] = [
 ];
 
 function AppShell() {
-  const { openQuickAdd } = useQuickAdd();
+  const { open, openQuickAdd } = useQuickAdd();
+
+  // Warm the QuickAddSheet chunk gently after first paint so tapping '+' is instant
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void import('@/features/quickAdd/QuickAddSheet');
+    }, 800);
+    return () => window.clearTimeout(id);
+  }, []);
 
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
@@ -32,21 +39,25 @@ function AppShell() {
         className="relative mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-app sm:border-x sm:border-border-subtle"
         style={{ boxShadow: 'var(--shadow-shell)' }}
       >
-        {/* Top Bar with safe-area top padding */}
+        {/* Top Bar with safe-area top/horizontal padding */}
         <header
           className="paisa-glass sticky top-0 z-30 border-b border-border-subtle"
-          style={{ paddingTop: 'var(--safe-top)' }}
+          style={{
+            paddingTop: 'var(--safe-top)',
+            paddingLeft: 'var(--safe-left)',
+            paddingRight: 'var(--safe-right)',
+          }}
         >
-          <div className="flex h-14 items-center justify-between px-4">
-            <div className="flex items-center gap-2.5">
+          <div className="flex min-h-[56px] items-center justify-between gap-2 px-3 min-[360px]:px-4">
+            <div className="flex min-w-0 items-center gap-2.5">
               <span
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-sm"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-sm"
                 style={{ backgroundColor: 'var(--brand-navy)' }}
                 aria-hidden="true"
               >
                 ₹
               </span>
-              <span className="text-base font-extrabold tracking-tight text-ink-primary">
+              <span className="truncate text-base font-extrabold tracking-tight text-ink-primary">
                 Paisa
               </span>
             </div>
@@ -57,9 +68,11 @@ function AppShell() {
 
         {/* Main Content — clears bottom tab bar + 56px FAB + 16px gap + breathing room + safe-area */}
         <main
-          className="flex-1 px-4 pt-4"
+          className="flex-1 px-3 pt-4 min-[360px]:px-4"
           style={{
             paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
+            paddingLeft: 'max(0.75rem, var(--safe-left))',
+            paddingRight: 'max(0.75rem, var(--safe-right))',
           }}
         >
           <Outlet />
@@ -124,7 +137,11 @@ function AppShell() {
           </div>
         </nav>
 
-        <QuickAddSheet />
+        {open ? (
+          <Suspense fallback={null}>
+            <QuickAddSheet />
+          </Suspense>
+        ) : null}
         <UndoToast />
       </div>
     </div>

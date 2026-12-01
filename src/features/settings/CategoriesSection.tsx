@@ -1,297 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Archive,
   ArchiveRestore,
-  Check,
   GripVertical,
   Pencil,
   Plus,
-  X,
 } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import {
-  CATEGORY_COLOR_NAMES,
-  CATEGORY_EMOJI_PRESETS,
   getCategoryColorStyle,
 } from '@/lib/categoryColors';
 import { db, reorderCategoriesLocal, saveCategoryLocal } from '@/lib/db';
 import type { Category, EntryType } from '@/lib/types';
-
-interface CategoryFormModalProps {
-  open: boolean;
-  initialType: EntryType;
-  editingCategory: Category | null;
-  existingNames: readonly string[];
-  nextOrder: number;
-  onClose: () => void;
-}
-
-function CategoryFormModal({
-  open,
-  initialType,
-  editingCategory,
-  existingNames,
-  nextOrder,
-  onClose,
-}: CategoryFormModalProps) {
-  const isEdit = editingCategory !== null;
-
-  const [name, setName] = useState('');
-  const [type, setType] = useState<EntryType>(initialType);
-  const [icon, setIcon] = useState('🏷️');
-  const [color, setColor] = useState<string>('orange');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingCategory) {
-      setName(editingCategory.name);
-      setType(editingCategory.type);
-      setIcon(editingCategory.icon || '🏷️');
-      setColor(editingCategory.color || 'slate');
-    } else {
-      setName('');
-      setType(initialType);
-      setIcon(initialType === 'income' ? '💰' : '🍽️');
-      setColor(initialType === 'income' ? 'emerald' : 'orange');
-    }
-    setError(null);
-  }, [open, editingCategory, initialType]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
-
-  if (!open) return null;
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Category name is required.');
-      return;
-    }
-
-    const lower = trimmedName.toLowerCase();
-    const originalLower = editingCategory?.name.trim().toLowerCase() ?? '';
-    const duplicate = existingNames.some(
-      (n) => n.toLowerCase() === lower && n.toLowerCase() !== originalLower
-    );
-    if (duplicate) {
-      setError('A category with that name already exists.');
-      return;
-    }
-
-    setSaving(true);
-    try {
-      await saveCategoryLocal(
-        {
-          name: trimmedName,
-          type,
-          icon: icon.trim() || '🏷️',
-          color,
-          order: editingCategory ? editingCategory.order : nextOrder,
-          archived: editingCategory ? editingCategory.archived : false,
-        },
-        editingCategory ? editingCategory.name : undefined
-      );
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="category-modal-title"
-      onClick={() => {
-        if (!saving) onClose();
-      }}
-    >
-      <div
-        className="max-h-[90dvh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl border border-border-subtle bg-surface px-5 pt-3 shadow-2xl sm:max-w-[420px] sm:rounded-3xl"
-        style={{ paddingBottom: 'calc(1.25rem + var(--safe-bottom))' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong sm:hidden" />
-
-        <div className="flex items-center justify-between pb-3">
-          <h3 id="category-modal-title" className="text-base font-bold text-ink-primary">
-            {isEdit ? 'Edit category' : 'New category'}
-          </h3>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onClose}
-            disabled={saving}
-            aria-label="Close category form"
-          >
-            <X className="h-5 w-5" />
-          </Button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {/* Type Toggle (only editable on create so existing entries stay type-consistent) */}
-          {!isEdit ? (
-            <div className="inline-flex w-full rounded-xl border border-border-subtle bg-surface-muted p-0.5">
-              <button
-                type="button"
-                onClick={() => setType('expense')}
-                className={cn(
-                  'flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer',
-                  type === 'expense'
-                    ? 'bg-surface text-expense shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
-                )}
-              >
-                Expense
-              </button>
-              <button
-                type="button"
-                onClick={() => setType('income')}
-                className={cn(
-                  'flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer',
-                  type === 'income'
-                    ? 'bg-surface text-income shadow-xs'
-                    : 'text-ink-muted hover:text-ink-primary'
-                )}
-              >
-                Income
-              </button>
-            </div>
-          ) : null}
-
-          {/* Name + Custom Emoji */}
-          <div className="grid grid-cols-[1fr_76px] gap-2.5">
-            <div>
-              <label
-                htmlFor="cat-name-input"
-                className="mb-1 block text-xs font-semibold text-ink-secondary"
-              >
-                Name
-              </label>
-              <input
-                id="cat-name-input"
-                type="text"
-                required
-                maxLength={40}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="e.g. Coffee & Snacks"
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app px-3 text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="cat-icon-input"
-                className="mb-1 block text-xs font-semibold text-ink-secondary"
-              >
-                Icon
-              </label>
-              <input
-                id="cat-icon-input"
-                type="text"
-                maxLength={4}
-                value={icon}
-                onChange={(e) => setIcon(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app text-center text-lg focus:border-brand focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Emoji Presets */}
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-ink-secondary">Quick icons</p>
-            <div className="grid grid-cols-8 gap-1.5">
-              {CATEGORY_EMOJI_PRESETS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => setIcon(emoji)}
-                  aria-label={`Select icon ${emoji}`}
-                  className={cn(
-                    'flex h-9 items-center justify-center rounded-xl border text-base cursor-pointer',
-                    icon === emoji
-                      ? 'border-brand bg-brand-soft'
-                      : 'border-border-subtle bg-app hover:bg-surface-muted'
-                  )}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Tailwind Color Swatches */}
-          <div>
-            <p className="mb-1.5 text-xs font-semibold text-ink-secondary">Color</p>
-            <div className="grid grid-cols-9 gap-2">
-              {CATEGORY_COLOR_NAMES.map((cName) => {
-                const style = getCategoryColorStyle(cName);
-                const selected = color === cName;
-                return (
-                  <button
-                    key={cName}
-                    type="button"
-                    onClick={() => setColor(cName)}
-                    aria-label={`Color ${cName}`}
-                    aria-pressed={selected}
-                    className={cn(
-                      'flex h-8 w-8 items-center justify-center rounded-full cursor-pointer',
-                      selected && 'ring-2 ring-brand ring-offset-2 ring-offset-surface'
-                    )}
-                    style={{ backgroundColor: style.hex }}
-                  >
-                    {selected ? (
-                      <Check className="h-4 w-4 text-white stroke-[3]" aria-hidden="true" />
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {error ? (
-            <p
-              role="alert"
-              className="rounded-xl border border-expense/25 bg-expense-soft px-3 py-2 text-xs font-semibold text-expense"
-            >
-              {error}
-            </p>
-          ) : null}
-
-          <div className="flex gap-2.5 pt-1">
-            <Button
-              variant="secondary"
-              className="flex-1"
-              onClick={onClose}
-              disabled={saving}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" className="flex-1" disabled={saving}>
-              {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Add category'}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
+import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
 
 export function CategoriesSection() {
   const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
@@ -447,7 +169,7 @@ export function CategoriesSection() {
           aria-selected={selectedType === 'expense'}
           onClick={() => setSelectedType('expense')}
           className={cn(
-            'flex-1 rounded-lg py-1.5 text-xs font-bold cursor-pointer tabular-money',
+            'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer tabular-money whitespace-nowrap',
             selectedType === 'expense'
               ? 'bg-surface text-ink-primary shadow-xs'
               : 'text-ink-muted hover:text-ink-primary'
@@ -461,7 +183,7 @@ export function CategoriesSection() {
           aria-selected={selectedType === 'income'}
           onClick={() => setSelectedType('income')}
           className={cn(
-            'flex-1 rounded-lg py-1.5 text-xs font-bold cursor-pointer tabular-money',
+            'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer tabular-money whitespace-nowrap',
             selectedType === 'income'
               ? 'bg-surface text-ink-primary shadow-xs'
               : 'text-ink-muted hover:text-ink-primary'
@@ -491,7 +213,7 @@ export function CategoriesSection() {
                   key={cat.name}
                   data-cat-row={cat.name}
                   className={cn(
-                    'flex items-center gap-2.5 px-3 py-2.5',
+                    'flex items-center gap-1.5 px-1.5 py-1.5 min-[360px]:gap-2 min-[360px]:px-2.5',
                     isDragging ? 'bg-brand-soft/60 ring-1 ring-inset ring-brand' : 'bg-surface'
                   )}
                 >
@@ -503,7 +225,7 @@ export function CategoriesSection() {
                     onPointerUp={(e) => void handleDragEnd(e)}
                     onPointerCancel={(e) => void handleDragEnd(e)}
                     style={{ touchAction: 'none' }}
-                    className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
                   >
                     <GripVertical className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -523,7 +245,7 @@ export function CategoriesSection() {
                     {cat.name}
                   </span>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center">
                     <button
                       type="button"
                       onClick={() => {
@@ -531,17 +253,17 @@ export function CategoriesSection() {
                         setModalOpen(true);
                       }}
                       aria-label={`Edit ${cat.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
                     >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleToggleArchive(cat)}
                       aria-label={`Archive ${cat.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-expense cursor-pointer"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-expense cursor-pointer"
                     >
-                      <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Archive className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -566,10 +288,10 @@ export function CategoriesSection() {
             {archivedList.map((cat) => (
               <div
                 key={cat.name}
-                className="flex items-center justify-between gap-2.5 px-4 py-2.5 opacity-80"
+                className="flex items-center justify-between gap-2 px-3.5 py-1.5 opacity-80"
               >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="text-sm leading-none" aria-hidden="true">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span className="shrink-0 text-sm leading-none" aria-hidden="true">
                     {cat.icon || '🏷️'}
                   </span>
                   <span className="truncate text-sm font-medium text-ink-secondary line-through">
@@ -581,7 +303,7 @@ export function CategoriesSection() {
                   size="sm"
                   onClick={() => void handleToggleArchive(cat)}
                   aria-label={`Restore ${cat.name}`}
-                  className="h-8 px-2.5 text-xs"
+                  className="px-2.5 text-xs"
                 >
                   <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Restore</span>

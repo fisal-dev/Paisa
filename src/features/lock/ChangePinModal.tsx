@@ -125,8 +125,8 @@ export function ChangePinModal({ open, onClose }: ChangePinModalProps) {
       }}
     >
       <div
-        className="w-full max-w-[480px] rounded-t-3xl border border-border-subtle bg-surface px-5 pt-3 shadow-2xl sm:max-w-[400px] sm:rounded-3xl"
-        style={{ paddingBottom: 'calc(1.5rem + var(--safe-bottom))' }}
+        className="max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[400px] sm:rounded-3xl"
+        style={{ paddingBottom: 'max(1.5rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong sm:hidden" />

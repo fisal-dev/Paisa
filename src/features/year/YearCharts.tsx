@@ -99,7 +99,8 @@ export function MonthlyBarChart({ data, onSelectMonth }: MonthlyBarChartProps) {
             axisLine={false}
             tickLine={false}
             tick={{ fill: 'var(--text-muted)', fontSize: 10, fontWeight: 600 }}
-            interval={0}
+            minTickGap={4}
+            interval="preserveStartEnd"
           />
           <YAxis
             axisLine={false}

@@ -7,8 +7,8 @@ export function SyncBadge() {
 
   if (status === 'not_configured') {
     return (
-      <Badge tone="neutral" aria-live="polite">
-        <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+      <Badge tone="neutral" aria-live="polite" className="shrink-0">
+        <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Not set up</span>
       </Badge>
     );
@@ -16,9 +16,9 @@ export function SyncBadge() {
 
   if (status === 'offline') {
     return (
-      <Badge tone="warning" aria-live="polite">
-        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        <span className="tabular-money">
+      <Badge tone="warning" aria-live="polite" className="shrink-0">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="tabular-money whitespace-nowrap">
           {pendingCount > 0 ? `Offline · ${pendingCount}` : 'Offline'}
         </span>
       </Badge>
@@ -32,10 +32,10 @@ export function SyncBadge() {
         onClick={() => void syncNow()}
         title={lastError ?? 'Sync failed. Tap to retry.'}
         aria-label="Sync error. Tap to retry."
-        className="cursor-pointer rounded-full focus-visible:outline-2"
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer focus-visible:outline-2"
       >
         <Badge tone="expense" aria-live="polite">
-          <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Sync error</span>
         </Badge>
       </button>
@@ -49,14 +49,14 @@ export function SyncBadge() {
         onClick={() => void syncNow()}
         disabled={isSyncing}
         aria-label={isSyncing ? 'Syncing with Google Sheet' : `${pendingCount} changes pending sync`}
-        className="cursor-pointer rounded-full disabled:cursor-default"
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer disabled:cursor-default"
       >
         <Badge tone="brand" aria-live="polite">
           <RefreshCw
-            className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')}
+            className={cn('h-3.5 w-3.5 shrink-0', isSyncing && 'animate-spin')}
             aria-hidden="true"
           />
-          <span className="tabular-money">
+          <span className="tabular-money whitespace-nowrap">
             {pendingCount > 0 ? `${pendingCount} pending` : 'Syncing…'}
           </span>
         </Badge>
@@ -69,10 +69,10 @@ export function SyncBadge() {
       type="button"
       onClick={() => void syncNow()}
       aria-label="Synced with Google Sheet. Tap to sync now."
-      className="cursor-pointer rounded-full"
+      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end rounded-full cursor-pointer"
     >
       <Badge tone="income" aria-live="polite">
-        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+        <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Synced</span>
       </Badge>
     </button>

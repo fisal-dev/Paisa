@@ -159,8 +159,8 @@ function RecurringFormModal({
       }}
     >
       <div
-        className="max-h-[92dvh] w-full max-w-[480px] overflow-y-auto rounded-t-3xl border border-border-subtle bg-surface px-5 pt-3 shadow-2xl sm:max-w-[420px] sm:rounded-3xl"
-        style={{ paddingBottom: 'calc(1.25rem + var(--safe-bottom))' }}
+        className="max-h-[calc(100dvh-var(--safe-top)-1rem)] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border border-border-subtle bg-surface px-4 pt-3 shadow-2xl min-[360px]:px-5 sm:max-w-[420px] sm:rounded-3xl"
+        style={{ paddingBottom: 'max(1.25rem, calc(1rem + var(--safe-bottom)))' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong sm:hidden" />
@@ -187,7 +187,7 @@ function RecurringFormModal({
               type="button"
               onClick={() => setType('expense')}
               className={cn(
-                'flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer',
+                'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
                 type === 'expense'
                   ? 'bg-surface text-expense shadow-xs'
                   : 'text-ink-muted hover:text-ink-primary'
@@ -199,7 +199,7 @@ function RecurringFormModal({
               type="button"
               onClick={() => setType('income')}
               className={cn(
-                'flex-1 rounded-lg py-2 text-xs font-bold cursor-pointer',
+                'min-h-[44px] flex-1 rounded-lg text-xs font-bold cursor-pointer',
                 type === 'income'
                   ? 'bg-surface text-income shadow-xs'
                   : 'text-ink-muted hover:text-ink-primary'
@@ -221,7 +221,7 @@ function RecurringFormModal({
               id="rec-category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="h-10 w-full rounded-xl border border-border-subtle bg-app px-3 text-sm text-ink-primary focus:border-brand focus:outline-none"
+              className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary focus:border-brand focus:outline-none"
             >
               {typeCategories.map((c) => (
                 <option key={c.name} value={c.name}>
@@ -248,13 +248,13 @@ function RecurringFormModal({
               value={item}
               onChange={(e) => setItem(e.target.value)}
               placeholder={type === 'income' ? 'e.g. Monthly Salary' : 'e.g. Gym Membership'}
-              className="h-10 w-full rounded-xl border border-border-subtle bg-app px-3 text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+              className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
             />
           </div>
 
           {/* Amount + Day of month (1-28) */}
           <div className="grid grid-cols-2 gap-3">
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="rec-amount"
                 className="mb-1 block text-xs font-semibold text-ink-secondary"
@@ -271,14 +271,14 @@ function RecurringFormModal({
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
                 placeholder="1100"
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app px-3 font-mono text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none tabular-money"
+                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 font-mono text-base sm:text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none tabular-money"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="rec-day"
-                className="mb-1 block text-xs font-semibold text-ink-secondary"
+                className="mb-1 block truncate text-xs font-semibold text-ink-secondary"
               >
                 Day of month (1–28)
               </label>
@@ -292,14 +292,14 @@ function RecurringFormModal({
                 required
                 value={dayOfMonthStr}
                 onChange={(e) => setDayOfMonthStr(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app px-3 font-mono text-sm text-ink-primary focus:border-brand focus:outline-none tabular-money"
+                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 font-mono text-base sm:text-sm text-ink-primary focus:border-brand focus:outline-none tabular-money"
               />
             </div>
           </div>
 
           {/* Start Month + Optional End Month */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
+            <div className="min-w-0">
               <label
                 htmlFor="rec-start-month"
                 className="mb-1 block text-xs font-semibold text-ink-secondary"
@@ -312,12 +312,12 @@ function RecurringFormModal({
                 required
                 value={startMonth}
                 onChange={(e) => setStartMonth(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app px-2.5 font-mono text-xs text-ink-primary focus:border-brand focus:outline-none"
+                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-2.5 font-mono text-base sm:text-xs text-ink-primary focus:border-brand focus:outline-none"
               />
             </div>
 
-            <div>
-              <div className="mb-1 flex items-center justify-between">
+            <div className="min-w-0">
+              <div className="mb-1 flex items-center justify-between gap-2">
                 <label
                   htmlFor="rec-end-month"
                   className="text-xs font-semibold text-ink-secondary"
@@ -328,7 +328,7 @@ function RecurringFormModal({
                   <button
                     type="button"
                     onClick={() => setEndMonth('')}
-                    className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+                    className="-my-2 inline-flex min-h-[44px] items-center px-1 text-[11px] font-semibold text-brand hover:underline cursor-pointer"
                   >
                     Clear
                   </button>
@@ -341,13 +341,13 @@ function RecurringFormModal({
                 type="month"
                 value={endMonth}
                 onChange={(e) => setEndMonth(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border-subtle bg-app px-2.5 font-mono text-xs text-ink-primary focus:border-brand focus:outline-none"
+                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-2.5 font-mono text-base sm:text-xs text-ink-primary focus:border-brand focus:outline-none"
               />
             </div>
           </div>
 
-          {/* Active Toggle */}
-          <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-app px-3.5 py-2.5">
+          {/* Active Toggle (≥44px hit target) */}
+          <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-app pl-3.5 pr-1.5 py-1">
             <div>
               <p className="text-xs font-semibold text-ink-primary">Active rule</p>
               <p className="text-[11px] text-ink-muted">Runs daily at 6 AM IST</p>
@@ -358,17 +358,21 @@ function RecurringFormModal({
               aria-checked={active}
               aria-label="Active rule"
               onClick={() => setActive((a) => !a)}
-              className={cn(
-                'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 cursor-pointer',
-                active ? 'bg-brand' : 'bg-border-strong'
-              )}
+              className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center px-1 cursor-pointer"
             >
               <span
                 className={cn(
-                  'h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150',
-                  active ? 'translate-x-5' : 'translate-x-0'
+                  'relative inline-flex h-6 w-11 items-center rounded-full p-0.5',
+                  active ? 'bg-brand' : 'bg-border-strong'
                 )}
-              />
+              >
+                <span
+                  className={cn(
+                    'h-5 w-5 rounded-full bg-white shadow-xs transition-transform duration-150',
+                    active ? 'translate-x-5' : 'translate-x-0'
+                  )}
+                />
+              </span>
             </button>
           </div>
 
@@ -471,12 +475,12 @@ export function RecurringSection() {
 
   return (
     <section aria-label="Recurring rules" className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
           <h2 className="text-sm font-bold text-ink-primary">Recurring Rules</h2>
           <p className="text-xs text-ink-muted">Auto-runs daily at 6 AM IST on Apps Script</p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             variant="secondary"
             size="sm"
@@ -539,7 +543,7 @@ export function RecurringSection() {
                 <div
                   key={rule.id}
                   className={cn(
-                    'flex items-center gap-3 px-3.5 py-3',
+                    'flex items-center gap-2 px-3 py-2 min-[360px]:gap-2.5 min-[360px]:px-3.5',
                     !rule.active && 'opacity-65'
                   )}
                 >
@@ -556,12 +560,12 @@ export function RecurringSection() {
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
-                      <p className="truncate text-sm font-semibold text-ink-primary">
+                      <p className="min-w-0 truncate text-sm font-semibold text-ink-primary">
                         {rule.item}
                       </p>
                       <p
                         className={cn(
-                          'shrink-0 font-mono text-xs font-bold tabular-money',
+                          'shrink-0 whitespace-nowrap font-mono text-xs font-bold tabular-money',
                           rule.type === 'income' ? 'text-income' : 'text-ink-primary'
                         )}
                       >
@@ -575,7 +579,7 @@ export function RecurringSection() {
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center">
                     <button
                       type="button"
                       onClick={() => {
@@ -583,9 +587,9 @@ export function RecurringSection() {
                         setModalOpen(true);
                       }}
                       aria-label={`Edit rule ${rule.item}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
                     >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
                     </button>
 
                     <button
@@ -594,17 +598,21 @@ export function RecurringSection() {
                       aria-checked={rule.active}
                       aria-label={`Toggle ${rule.item} active`}
                       onClick={() => void handleToggleActive(rule)}
-                      className={cn(
-                        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 cursor-pointer',
-                        rule.active ? 'bg-brand' : 'bg-border-strong'
-                      )}
+                      className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center px-1 cursor-pointer"
                     >
                       <span
                         className={cn(
-                          'h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
-                          rule.active ? 'translate-x-4' : 'translate-x-0'
+                          'relative inline-flex h-5 w-9 items-center rounded-full p-0.5',
+                          rule.active ? 'bg-brand' : 'bg-border-strong'
                         )}
-                      />
+                      >
+                        <span
+                          className={cn(
+                            'h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
+                            rule.active ? 'translate-x-4' : 'translate-x-0'
+                          )}
+                        />
+                      </span>
                     </button>
                   </div>
                 </div>

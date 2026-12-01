@@ -21,10 +21,10 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: 'h-9 px-3 text-xs font-semibold rounded-xl gap-1.5',
-  md: 'h-11 px-4 text-sm font-semibold rounded-xl gap-2',
-  lg: 'h-12 px-5 text-base font-semibold rounded-2xl gap-2',
-  icon: 'h-10 w-10 rounded-xl',
+  sm: 'min-h-[44px] px-3.5 text-xs font-semibold rounded-xl gap-1.5',
+  md: 'min-h-[44px] px-4 text-sm font-semibold rounded-xl gap-2',
+  lg: 'min-h-[48px] px-5 text-base font-semibold rounded-2xl gap-2',
+  icon: 'h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl',
 };
 
 export function Button({

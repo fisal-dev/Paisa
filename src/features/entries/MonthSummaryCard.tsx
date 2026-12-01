@@ -39,15 +39,15 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
       />
 
       {/* Balance Row */}
-      <div className="relative flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="relative flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-100/80">
             Balance
           </p>
           <p
             data-testid="month-balance"
             className={cn(
-              'mt-1 truncate font-mono text-3xl font-bold tracking-tight tabular-money',
+              'mt-1 truncate whitespace-nowrap font-mono text-2xl min-[360px]:text-3xl font-bold tracking-tight tabular-money',
               isNegative ? 'text-rose-300' : 'text-white'
             )}
           >
@@ -58,7 +58,7 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
         <span
           data-testid="spent-percent"
           className={cn(
-            'shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-money',
+            'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold tabular-money',
             rawPct >= 100 || isNegative
               ? 'bg-rose-500/25 text-rose-200'
               : 'bg-white/12 text-blue-50'
@@ -90,30 +90,30 @@ export function MonthSummaryCard({ income, spent, balance }: MonthSummaryCardPro
 
       {/* Income & Spent Split */}
       <div className="relative mt-4 grid grid-cols-2 gap-3 border-t border-white/12 pt-4">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2 min-[360px]:gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300">
             <ArrowDownLeft className="h-4 w-4" aria-hidden="true" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium text-blue-100/75">Income</p>
             <p
               data-testid="month-income"
-              className="truncate font-mono text-sm font-semibold text-emerald-200 tabular-money"
+              className="truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-emerald-200 tabular-money"
             >
               {formatINR(income)}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2 min-[360px]:gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-400/15 text-rose-300">
             <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium text-blue-100/75">Spent</p>
             <p
               data-testid="month-spent"
-              className="truncate font-mono text-sm font-semibold text-white tabular-money"
+              className="truncate whitespace-nowrap font-mono text-xs min-[360px]:text-sm font-semibold text-white tabular-money"
             >
               {formatINR(spent)}
             </p>

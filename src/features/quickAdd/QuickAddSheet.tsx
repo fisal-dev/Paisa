@@ -4,6 +4,7 @@ import {
   Calendar,
   Check,
   Delete,
+  Plus,
   Sparkles,
   StickyNote,
   Trash2,
@@ -19,6 +20,8 @@ import {
   softDeleteEntryLocal,
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
+import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
+import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
 import type { Category, EntryType } from '@/lib/types';
 import { useQuickAdd } from './QuickAddContext';
 
@@ -39,8 +42,19 @@ export function QuickAddSheet() {
   const [showNote, setShowNote] = useState(false);
   const [addedCount, setAddedCount] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+
+  // Every category name (both types, incl. archived) — names must be unique
+  const allCategories = useLiveQuery(() => db.categories.toArray(), [], [] as Category[]);
+  const allCategoryNames = useMemo(() => allCategories.map((c) => c.name), [allCategories]);
+  const nextCategoryOrder = useMemo(
+    () => allCategories.reduce((max, c) => Math.max(max, c.order), 0) + 1,
+    [allCategories]
+  );
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const setCategoryRowEl = useDesktopHorizontalScroll();
+  const setSuggestionRowEl = useDesktopHorizontalScroll();
 
   const today = todayIST();
   const yesterday = yesterdayIST();
@@ -121,6 +135,7 @@ export function QuickAddSheet() {
     });
   }, [type, cutoff30Days, editingEntry], [] as Category[]);
 
+
   // 50 most recent distinct items for the selected category
   const itemSuggestions = useLiveQuery(async (): Promise<string[]> => {
     if (!category) return [];
@@ -180,6 +195,7 @@ export function QuickAddSheet() {
     if (!open) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (newCategoryOpen) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         closeSheet();
@@ -208,7 +224,7 @@ export function QuickAddSheet() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, closeSheet]);
+  }, [open, closeSheet, newCategoryOpen]);
 
   if (!open) return null;
 
@@ -306,22 +322,27 @@ export function QuickAddSheet() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px] overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-add-heading"
       onClick={closeSheet}
     >
       <div
-        className="flex max-h-[94dvh] w-full max-w-[480px] flex-col rounded-t-3xl border-t border-border-subtle bg-surface shadow-2xl"
-        style={{ paddingBottom: 'calc(0.875rem + var(--safe-bottom))' }}
+        className="flex w-full max-w-[480px] flex-col rounded-t-3xl border-t border-border-subtle bg-surface shadow-2xl overscroll-contain"
+        style={{
+          maxHeight: 'calc(100dvh - var(--safe-top) - 0.5rem)',
+          paddingBottom: 'max(0.875rem, calc(0.75rem + var(--safe-bottom)))',
+          paddingLeft: 'var(--safe-left)',
+          paddingRight: 'var(--safe-right)',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag Handle + Header Row */}
-        <div className="shrink-0 px-4 pt-2.5 pb-2">
-          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-strong" />
+        <div className="shrink-0 px-3 pt-2.5 pb-2 min-[360px]:px-4">
+          <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border-strong" />
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <h2 id="quick-add-heading" className="sr-only">
               {isEditMode ? 'Edit entry' : addedCount > 0 ? 'Add another entry' : 'Quick Add'}
             </h2>
@@ -330,7 +351,7 @@ export function QuickAddSheet() {
             <div
               role="tablist"
               aria-label="Entry type"
-              className="inline-flex rounded-xl border border-border-subtle bg-surface-muted p-0.5"
+              className="inline-flex shrink-0 rounded-xl border border-border-subtle bg-surface-muted p-0.5"
             >
               <button
                 type="button"
@@ -338,7 +359,7 @@ export function QuickAddSheet() {
                 aria-selected={type === 'expense'}
                 onClick={() => handleTypeChange('expense')}
                 className={cn(
-                  'rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer',
+                  'min-h-[44px] rounded-lg px-3 text-xs font-bold cursor-pointer whitespace-nowrap',
                   type === 'expense'
                     ? 'bg-surface text-expense shadow-xs'
                     : 'text-ink-muted hover:text-ink-primary'
@@ -352,7 +373,7 @@ export function QuickAddSheet() {
                 aria-selected={type === 'income'}
                 onClick={() => handleTypeChange('income')}
                 className={cn(
-                  'rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer',
+                  'min-h-[44px] rounded-lg px-3 text-xs font-bold cursor-pointer whitespace-nowrap',
                   type === 'income'
                     ? 'bg-surface text-income shadow-xs'
                     : 'text-ink-muted hover:text-ink-primary'
@@ -362,10 +383,10 @@ export function QuickAddSheet() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {!isEditMode && addedCount > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-income-soft px-2.5 py-1 text-[11px] font-bold text-income">
-                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 rounded-full bg-income-soft px-2 py-1 text-[11px] font-bold text-income whitespace-nowrap">
+                  <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
                   Add another
                 </span>
               ) : isEditMode ? (
@@ -374,9 +395,9 @@ export function QuickAddSheet() {
                   onClick={() => void handleDelete()}
                   disabled={saving}
                   aria-label="Delete entry"
-                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-expense-soft px-2.5 text-xs font-bold text-expense transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl bg-expense-soft px-2.5 text-xs font-bold text-expense transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Delete</span>
                 </button>
               ) : null}
@@ -386,7 +407,6 @@ export function QuickAddSheet() {
                 size="icon"
                 onClick={closeSheet}
                 aria-label="Close quick add"
-                className="h-9 w-9"
               >
                 <X className="h-5 w-5" />
               </Button>
@@ -395,17 +415,17 @@ export function QuickAddSheet() {
         </div>
 
         {/* Scrollable Details Area */}
-        <div className="flex-1 overflow-y-auto px-4 pb-2">
+        <div className="flex-1 overflow-y-auto px-3 pb-2 min-[360px]:px-4 overscroll-contain">
           {/* Large Amount Display (no system keyboard) */}
           <div
             aria-label="Amount"
             aria-live="polite"
-            className="flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-app/75 py-3 px-4"
+            className="flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-app/75 py-2.5 px-3 min-[360px]:py-3 min-[360px]:px-4"
           >
             <p
               data-testid="quick-add-amount"
               className={cn(
-                'font-mono text-4xl font-extrabold tracking-tight tabular-money',
+                'max-w-full truncate whitespace-nowrap font-mono text-3xl min-[360px]:text-4xl font-extrabold tracking-tight tabular-money',
                 amount === 0
                   ? 'text-ink-muted/60'
                   : type === 'income'
@@ -418,11 +438,12 @@ export function QuickAddSheet() {
           </div>
 
           {/* Category Chips (sorted by most used in last 30 days) */}
-          <div className="mt-3">
+          <div className="mt-2.5">
             <div
+              ref={setCategoryRowEl}
               role="radiogroup"
               aria-label="Category"
-              className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5"
+              className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]"
             >
               {sortedCategories.map((cat) => {
                 const selected = category === cat.name;
@@ -435,7 +456,7 @@ export function QuickAddSheet() {
                     aria-checked={selected}
                     onClick={() => setCategory(cat.name)}
                     className={cn(
-                      'inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-transform duration-100 active:scale-95 cursor-pointer',
+                      'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-transform duration-100 active:scale-95 cursor-pointer',
                       selected
                         ? `${style.selectedBg} ${style.selectedBorder} ${style.selectedText} shadow-xs`
                         : 'border-border-subtle bg-app text-ink-secondary hover:bg-surface-muted hover:text-ink-primary'
@@ -455,20 +476,35 @@ export function QuickAddSheet() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setNewCategoryOpen(true)}
+                aria-label="Add new category"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-dashed border-border-strong px-3 text-xs font-semibold text-ink-secondary hover:border-brand hover:text-brand cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                New
+              </button>
             </div>
           </div>
 
+          {amount > 0 && !category ? (
+            <p role="status" className="mt-1.5 px-1 text-[11px] font-semibold text-expense">
+              Pick a category to save
+            </p>
+          ) : null}
+
           {/* Item Input + Note Toggle + Date Chips */}
-          <div className="mt-3 flex flex-col gap-2">
+          <div className="mt-2.5 flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={item}
                 onChange={(e) => setItem(e.target.value)}
-                placeholder={category ? `What was the ${category} item?` : 'Item (optional)'}
+                placeholder="Item (optional)"
                 aria-label="Item"
                 maxLength={80}
-                className="h-10 min-w-0 flex-1 rounded-xl border border-border-subtle bg-app px-3 text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                className="h-11 min-w-0 flex-1 rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
               />
               <button
                 type="button"
@@ -476,13 +512,13 @@ export function QuickAddSheet() {
                 aria-label={showNote ? 'Hide note' : 'Add note'}
                 aria-pressed={showNote}
                 className={cn(
-                  'flex h-10 shrink-0 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer',
+                  'flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap',
                   showNote || note
                     ? 'border-brand bg-brand-soft text-brand'
                     : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
                 )}
               >
-                <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                <StickyNote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Note</span>
               </button>
             </div>
@@ -490,15 +526,16 @@ export function QuickAddSheet() {
             {/* 50 most recent distinct item suggestions for selected category */}
             {category && filteredSuggestions.length > 0 ? (
               <div
+                ref={setSuggestionRowEl}
                 aria-label="Recent item suggestions"
-                className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 py-0.5"
+                className="no-scrollbar -mx-3 flex gap-1.5 overflow-x-auto px-3 py-0.5 min-[360px]:-mx-4 min-[360px]:px-4 [@media(hover:hover)_and_(pointer:fine)]:cursor-grab [@media(hover:hover)_and_(pointer:fine)]:[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-32px),transparent)]"
               >
                 {filteredSuggestions.map((suggestion) => (
                   <button
                     key={suggestion}
                     type="button"
                     onClick={() => setItem(suggestion)}
-                    className="shrink-0 rounded-full border border-border-subtle bg-surface-muted px-2.5 py-1 text-xs font-medium text-ink-secondary hover:border-brand hover:bg-brand-soft hover:text-brand cursor-pointer"
+                    className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border-subtle bg-surface-muted px-3 text-xs font-medium text-ink-secondary hover:border-brand hover:bg-brand-soft hover:text-brand cursor-pointer whitespace-nowrap"
                   >
                     {suggestion}
                   </button>
@@ -515,18 +552,18 @@ export function QuickAddSheet() {
                 placeholder="Note (optional, e.g. 6.94 Ltr)"
                 aria-label="Note"
                 maxLength={140}
-                className="h-9 w-full rounded-xl border border-border-subtle bg-app px-3 text-xs text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
               />
             ) : null}
 
             {/* Date Chips: Today / Yesterday / Pick */}
-            <div className="flex items-center gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <button
                 type="button"
                 onClick={() => setDate(today)}
                 aria-pressed={isToday}
                 className={cn(
-                  'rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                  'min-h-[44px] rounded-xl border px-3 text-xs font-semibold cursor-pointer whitespace-nowrap',
                   isToday
                     ? 'border-brand bg-brand-soft text-brand'
                     : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
@@ -539,7 +576,7 @@ export function QuickAddSheet() {
                 onClick={() => setDate(yesterday)}
                 aria-pressed={isYesterday}
                 className={cn(
-                  'rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                  'min-h-[44px] rounded-xl border px-3 text-xs font-semibold cursor-pointer whitespace-nowrap',
                   isYesterday
                     ? 'border-brand bg-brand-soft text-brand'
                     : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
@@ -554,13 +591,13 @@ export function QuickAddSheet() {
                   onClick={handleOpenDatePicker}
                   aria-pressed={isCustomDate}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                    'inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border px-3 text-xs font-semibold cursor-pointer whitespace-nowrap',
                     isCustomDate
                       ? 'border-brand bg-brand-soft text-brand'
                       : 'border-border-subtle bg-app text-ink-muted hover:text-ink-primary'
                   )}
                 >
-                  <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{isCustomDate ? formatShortDate(date) : 'Pick'}</span>
                 </button>
                 <input
@@ -576,7 +613,7 @@ export function QuickAddSheet() {
                 />
               </div>
 
-              <span className="ml-auto font-mono text-[11px] font-medium text-ink-muted tabular-money">
+              <span className="ml-auto font-mono text-[11px] font-medium text-ink-muted tabular-money whitespace-nowrap">
                 {date}
               </span>
             </div>
@@ -584,8 +621,8 @@ export function QuickAddSheet() {
         </div>
 
         {/* Docked Custom Numeric Keypad (0-9, 00, backspace) + Save CTA */}
-        <div className="shrink-0 border-t border-border-subtle bg-surface px-4 pt-2.5">
-          <div className="grid grid-cols-3 gap-2">
+        <div className="shrink-0 border-t border-border-subtle bg-surface px-3 pt-2.5 min-[360px]:px-4">
+          <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
             {KEYPAD_TOP_DIGITS.map((digit) => (
               <button
                 key={digit}
@@ -653,6 +690,25 @@ export function QuickAddSheet() {
           </div>
         </div>
       </div>
+
+      {newCategoryOpen ? (
+        <div onClick={(e) => e.stopPropagation()}>
+          <CategoryFormModal
+            open
+            initialType={type}
+            editingCategory={null}
+            existingNames={allCategoryNames}
+            nextOrder={nextCategoryOrder}
+            onClose={() => setNewCategoryOpen(false)}
+            onSaved={(saved) => {
+              setType(saved.type);
+              setCategory(saved.name);
+            }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
+
+export default QuickAddSheet;

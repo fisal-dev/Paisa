@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import { exportYearToExcel } from '@/features/export';
-import { useQuickAdd } from '@/features/quickAdd';
+import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { getCategoryColorStyle } from '@/lib/categoryColors';
 import { currentYearIST } from '@/lib/dates';
 import { db } from '@/lib/db';
@@ -99,8 +99,8 @@ export function YearPage() {
   return (
     <div className="flex flex-col gap-5">
       {/* Header + Year Picker + Export Button */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
           <Button
             variant="secondary"
             size="icon"
@@ -110,15 +110,14 @@ export function YearPage() {
               if (prev !== undefined) setSelectedYear(prev);
             }}
             aria-label="Previous year"
-            className="h-9 w-9"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5" />
           </Button>
 
           <div className="px-1.5">
             <h1
               data-testid="selected-year-heading"
-              className="font-mono text-xl font-extrabold tracking-tight text-ink-primary tabular-money"
+              className="font-mono text-lg min-[360px]:text-xl font-extrabold tracking-tight text-ink-primary tabular-money whitespace-nowrap"
             >
               {selectedYear}
             </h1>
@@ -133,9 +132,8 @@ export function YearPage() {
               if (next !== undefined) setSelectedYear(next);
             }}
             aria-label="Next year"
-            className="h-9 w-9"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-5 w-5" />
           </Button>
         </div>
 
@@ -160,7 +158,7 @@ export function YearPage() {
         <div
           role="tablist"
           aria-label="Select year"
-          className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4"
+          className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 min-[360px]:-mx-4 min-[360px]:px-4"
         >
           {availableYears.map((y) => {
             const active = y === selectedYear;
@@ -172,7 +170,7 @@ export function YearPage() {
                 aria-selected={active}
                 onClick={() => setSelectedYear(y)}
                 className={cn(
-                  'shrink-0 rounded-full border px-3.5 py-1.5 font-mono text-xs font-bold tabular-money cursor-pointer',
+                  'min-h-[44px] shrink-0 rounded-full border px-4 font-mono text-xs font-bold tabular-money cursor-pointer whitespace-nowrap',
                   active
                     ? 'border-brand bg-brand text-brand-on'
                     : 'border-border-subtle bg-surface text-ink-secondary hover:bg-surface-muted hover:text-ink-primary'
@@ -186,28 +184,28 @@ export function YearPage() {
       ) : null}
 
       {/* 5 KPI Cards (2×2 grid + full-width Avg Monthly Spend card) */}
-      <section aria-label="Annual key metrics" className="grid grid-cols-2 gap-3">
-        <Card data-testid="kpi-income">
-          <p className="text-xs font-semibold text-ink-muted">Total income</p>
-          <p className="mt-1 truncate font-mono text-lg font-extrabold text-income tabular-money">
+      <section aria-label="Annual key metrics" className="grid grid-cols-2 gap-2.5 min-[360px]:gap-3">
+        <Card data-testid="kpi-income" className="min-w-0 p-3.5 min-[360px]:p-4">
+          <p className="truncate text-xs font-semibold text-ink-muted">Total income</p>
+          <p className="mt-1 truncate whitespace-nowrap font-mono text-base min-[360px]:text-lg font-extrabold text-income tabular-money">
             {formatINR(kpis.income)}
           </p>
           <DeltaLine delta={comparison?.income} />
         </Card>
 
-        <Card data-testid="kpi-spent">
-          <p className="text-xs font-semibold text-ink-muted">Total spent</p>
-          <p className="mt-1 truncate font-mono text-lg font-extrabold text-expense tabular-money">
+        <Card data-testid="kpi-spent" className="min-w-0 p-3.5 min-[360px]:p-4">
+          <p className="truncate text-xs font-semibold text-ink-muted">Total spent</p>
+          <p className="mt-1 truncate whitespace-nowrap font-mono text-base min-[360px]:text-lg font-extrabold text-expense tabular-money">
             {formatINR(kpis.spent)}
           </p>
           <DeltaLine delta={comparison?.spent} />
         </Card>
 
-        <Card data-testid="kpi-saved">
-          <p className="text-xs font-semibold text-ink-muted">Saved</p>
+        <Card data-testid="kpi-saved" className="min-w-0 p-3.5 min-[360px]:p-4">
+          <p className="truncate text-xs font-semibold text-ink-muted">Saved</p>
           <p
             className={cn(
-              'mt-1 truncate font-mono text-lg font-extrabold tabular-money',
+              'mt-1 truncate whitespace-nowrap font-mono text-base min-[360px]:text-lg font-extrabold tabular-money',
               kpis.saved < 0 ? 'text-expense' : 'text-ink-primary'
             )}
           >
@@ -216,11 +214,11 @@ export function YearPage() {
           <DeltaLine delta={comparison?.saved} />
         </Card>
 
-        <Card data-testid="kpi-savings-rate">
-          <p className="text-xs font-semibold text-ink-muted">Savings rate</p>
+        <Card data-testid="kpi-savings-rate" className="min-w-0 p-3.5 min-[360px]:p-4">
+          <p className="truncate text-xs font-semibold text-ink-muted">Savings rate</p>
           <p
             className={cn(
-              'mt-1 flex items-center gap-1.5 font-mono text-lg font-extrabold tabular-money',
+              'mt-1 flex items-center gap-1.5 whitespace-nowrap font-mono text-base min-[360px]:text-lg font-extrabold tabular-money',
               kpis.savingsRate < 0 ? 'text-expense' : 'text-brand'
             )}
           >
@@ -230,15 +228,15 @@ export function YearPage() {
           <DeltaLine delta={comparison?.savingsRate} />
         </Card>
 
-        <Card data-testid="kpi-avg-monthly" className="col-span-2 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-muted">Avg monthly spend</p>
-            <p className="mt-1 font-mono text-xl font-extrabold text-ink-primary tabular-money">
+        <Card data-testid="kpi-avg-monthly" className="col-span-2 flex items-center justify-between gap-3 p-3.5 min-[360px]:p-4">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-ink-muted">Avg monthly spend</p>
+            <p className="mt-1 truncate whitespace-nowrap font-mono text-lg min-[360px]:text-xl font-extrabold text-ink-primary tabular-money">
               {formatINR(kpis.avgMonthlySpend)}
             </p>
             <DeltaLine delta={comparison?.avgMonthlySpend} />
           </div>
-          <span className="shrink-0 rounded-xl bg-surface-muted px-3 py-1.5 text-right font-mono text-[11px] font-semibold text-ink-secondary tabular-money">
+          <span className="shrink-0 whitespace-nowrap rounded-xl bg-surface-muted px-2.5 py-1.5 text-right font-mono text-[11px] font-semibold text-ink-secondary tabular-money">
             {kpis.monthsWithExpense}{' '}
             {kpis.monthsWithExpense === 1 ? 'month' : 'months'}
             <br />
@@ -268,10 +266,10 @@ export function YearPage() {
 
         <MonthlyBarChart data={monthlySeries} onSelectMonth={handleSelectMonth} />
 
-        {/* Accessible quick-tap month row for 1-tap navigation on any device */}
+        {/* Accessible quick-tap month row for 1-tap navigation on any device (≥44px targets) */}
         <div
           aria-label="Open month on Home"
-          className="mt-3 grid grid-cols-6 gap-1.5 border-t border-border-subtle pt-3"
+          className="mt-3 grid grid-cols-4 min-[360px]:grid-cols-6 gap-1.5 border-t border-border-subtle pt-3"
         >
           {monthlySeries.map((m) => {
             const hasActivity = m.income > 0 || m.expense > 0;
@@ -282,7 +280,7 @@ export function YearPage() {
                 onClick={() => handleSelectMonth(m.monthKey)}
                 aria-label={`Open ${m.monthLabel} ${selectedYear}`}
                 className={cn(
-                  'rounded-lg py-1 text-center font-mono text-[11px] font-semibold cursor-pointer',
+                  'min-h-[44px] rounded-xl text-center font-mono text-xs font-semibold cursor-pointer whitespace-nowrap',
                   hasActivity
                     ? 'bg-surface-muted text-ink-primary hover:bg-brand-soft hover:text-brand'
                     : 'text-ink-muted/70 hover:bg-surface-muted hover:text-ink-secondary'
@@ -344,10 +342,10 @@ export function YearPage() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-ink-primary">
+                        <p className="min-w-0 truncate text-sm font-semibold text-ink-primary">
                           {cat.name}
                         </p>
-                        <p className="shrink-0 font-mono text-sm font-bold text-ink-primary tabular-money">
+                        <p className="shrink-0 whitespace-nowrap font-mono text-sm font-bold text-ink-primary tabular-money">
                           {formatINR(cat.amount)}
                         </p>
                       </div>

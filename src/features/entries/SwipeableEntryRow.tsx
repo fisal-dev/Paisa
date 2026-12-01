@@ -170,27 +170,27 @@ export function SwipeableEntryRow({
         {/* Item, Category, Muted Note */}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-ink-primary">{title}</p>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-muted">
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-ink-muted">
             {showCategorySub ? (
-              <span className="shrink-0 font-medium text-ink-secondary">
+              <span className="max-w-[55%] truncate font-medium text-ink-secondary">
                 {entry.category}
               </span>
             ) : null}
             {showCategorySub && entry.note ? (
-              <span aria-hidden="true">·</span>
+              <span className="shrink-0" aria-hidden="true">·</span>
             ) : null}
             {entry.note ? (
-              <span className="truncate text-ink-muted">{entry.note}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-muted">{entry.note}</span>
             ) : !showCategorySub ? (
               <span className="truncate text-ink-muted capitalize">{entry.type}</span>
             ) : null}
           </div>
         </div>
 
-        {/* Amount (green for income) */}
+        {/* Amount (green for income, never wraps) */}
         <p
           className={cn(
-            'shrink-0 font-mono text-sm font-bold tabular-money',
+            'shrink-0 whitespace-nowrap font-mono text-sm font-bold tabular-money',
             entry.type === 'income' ? 'text-income' : 'text-ink-primary'
           )}
         >

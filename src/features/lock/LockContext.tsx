@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
+import { warmHomeData } from '@/lib/homeCache';
 
 export type LockStatus = 'setup' | 'locked' | 'unlocked';
 
@@ -27,6 +28,14 @@ export function LockProvider({ children }: { children: ReactNode }) {
     isDeviceConfigured() ? 'locked' : 'setup'
   );
   const hiddenAtRef = useRef<number | null>(null);
+
+  // Prime IndexedDB + current month snapshot while the Lock screen is shown
+  // so unlocking paints Home synchronously on frame 1 with zero layout shift.
+  useEffect(() => {
+    if (status === 'locked') {
+      void warmHomeData();
+    }
+  }, [status]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {

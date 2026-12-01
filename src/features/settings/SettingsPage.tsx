@@ -12,8 +12,10 @@ import {
 import pkg from '../../../package.json';
 import { Badge, Button, Card, cn } from '@/components/ui';
 import { exportAllToExcel } from '@/features/export';
-import { ChangePinModal, ResetDeviceModal, useLock } from '@/features/lock';
-import { useQuickAdd } from '@/features/quickAdd';
+import { ChangePinModal } from '@/features/lock/ChangePinModal';
+import { ResetDeviceModal } from '@/features/lock/ResetDeviceModal';
+import { useLock } from '@/features/lock/LockContext';
+import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { useSync } from '@/features/sync/SyncContext';
 import { CategoriesSection } from './CategoriesSection';
 import { RecurringSection } from './RecurringSection';
@@ -129,8 +131,8 @@ export function SettingsPage() {
             </div>
           ) : null}
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <span className="text-xs text-ink-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+            <span className="min-w-0 flex-1 text-xs text-ink-muted">
               Auto-syncs on unlock, online, 60s, and 1s after save
             </span>
             <Button
@@ -149,18 +151,22 @@ export function SettingsPage() {
         </Card>
       </section>
 
-      {/* Export (wired in step 10) */}
+      {/* Export */}
       <section aria-label="Export" className="flex flex-col gap-3">
         <h2 className="text-sm font-bold text-ink-primary">Export</h2>
         <Card padded={false} className="overflow-hidden">
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-soft text-brand">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
                 <Download className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="text-sm font-semibold text-ink-primary">Export all years (.xlsx)</p>
-                <p className="text-xs text-ink-muted">Entries, summaries, categories & years</p>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink-primary">
+                  Export all years (.xlsx)
+                </p>
+                <p className="truncate text-xs text-ink-muted">
+                  Entries, summaries, categories & years
+                </p>
               </div>
             </div>
             <Button
