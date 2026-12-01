@@ -6,10 +6,6 @@ const inrWholeFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 });
 
-const inrNumberFormatter = new Intl.NumberFormat('en-IN', {
-  maximumFractionDigits: 0,
-});
-
 /**
  * Formats a number in Indian Rupees with en-IN lakh/crore grouping.
  * Example: 125000 -> "₹1,25,000", -450 -> "-₹450".
@@ -17,15 +13,6 @@ const inrNumberFormatter = new Intl.NumberFormat('en-IN', {
 export function formatINR(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
   return inrWholeFormatter.format(safe);
-}
-
-/**
- * Formats an unsigned number using Indian grouping without the ₹ symbol.
- * Example: 125000 -> "1,25,000".
- */
-export function formatINRDigits(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(Math.abs(amount)) : 0;
-  return inrNumberFormatter.format(safe);
 }
 
 /**

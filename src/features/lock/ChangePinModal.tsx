@@ -11,7 +11,12 @@ export interface ChangePinModalProps {
 
 type ChangeStep = 'current' | 'new' | 'confirm' | 'done';
 
-export function ChangePinModal({ open, onClose }: ChangePinModalProps) {
+export function ChangePinModal(props: ChangePinModalProps) {
+  if (!props.open) return null;
+  return <ChangePinModalContent {...props} />;
+}
+
+function ChangePinModalContent({ onClose }: ChangePinModalProps) {
   const [step, setStep] = useState<ChangeStep>('current');
   const [draft, setDraft] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -20,25 +25,12 @@ export function ChangePinModal({ open, onClose }: ChangePinModalProps) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    setStep('current');
-    setDraft('');
-    setNewPin('');
-    setError(null);
-    setShaking(false);
-    setBusy(false);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, busy, onClose]);
-
-  if (!open) return null;
+  }, [busy, onClose]);
 
   const shakeWithError = (message: string) => {
     setError(message);

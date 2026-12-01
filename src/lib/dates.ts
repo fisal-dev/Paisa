@@ -37,17 +37,6 @@ const istDatePartsFormatter = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
-const istDateTimePartsFormatter = new Intl.DateTimeFormat('en-GB', {
-  timeZone: IST_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-
 const weekdayFormatter = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'UTC',
   weekday: 'short',
@@ -102,12 +91,6 @@ export function formatShortDate(dateStr: string): string {
   return `${d} ${getMonthShortName(m)}`;
 }
 
-/** Returns the current IST timestamp as ISO-8601 with `+05:30` offset. */
-export function nowISOIST(now: Date = new Date()): string {
-  const p = extractParts(istDateTimePartsFormatter, now);
-  return `${p.year ?? '1970'}-${p.month ?? '01'}-${p.day ?? '01'}T${p.hour ?? '00'}:${p.minute ?? '00'}:${p.second ?? '00'}+05:30`;
-}
-
 /** Returns the current month key in Asia/Kolkata as `yyyy-mm`. */
 export function currentMonthKeyIST(now: Date = new Date()): string {
   return todayIST(now).slice(0, 7);
@@ -116,16 +99,6 @@ export function currentMonthKeyIST(now: Date = new Date()): string {
 /** Returns the current year in Asia/Kolkata as a 4-digit number. */
 export function currentYearIST(now: Date = new Date()): number {
   return Number(todayIST(now).slice(0, 4));
-}
-
-/** Converts a `yyyy-mm-dd` date string into its `yyyy-mm` month key. */
-export function toMonthKey(dateStr: string): string {
-  return dateStr.slice(0, 7);
-}
-
-/** Validates a `yyyy-mm-dd` date string. */
-export function isValidDateString(value: string): boolean {
-  return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value);
 }
 
 /** Validates a `yyyy-mm` month key. */

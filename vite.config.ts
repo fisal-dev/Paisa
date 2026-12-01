@@ -67,7 +67,7 @@ export default defineConfig(({ mode }) => {
           short_name: 'Paisa',
           description: 'Personal salary and expense tracker in Indian Rupees',
           theme_color: '#1F3864',
-          background_color: '#F5F7FA',
+          background_color: '#1F3864',
           display: 'standalone',
           orientation: 'portrait',
           scope: '/',
@@ -147,6 +147,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
     },
     build: {
+      sourcemap: false,
       chunkSizeWarningLimit: 550,
     },
     resolve: {

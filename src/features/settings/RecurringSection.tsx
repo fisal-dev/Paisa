@@ -17,22 +17,44 @@ interface RecurringFormModalProps {
   onClose: () => void;
 }
 
-function RecurringFormModal({
-  open,
+function RecurringFormModal(props: RecurringFormModalProps) {
+  if (!props.open) return null;
+  return (
+    <RecurringFormModalContent
+      key={props.editingRule ? props.editingRule.id : 'new'}
+      {...props}
+    />
+  );
+}
+
+function RecurringFormModalContent({
   editingRule,
   categories,
   onClose,
 }: RecurringFormModalProps) {
   const isEdit = editingRule !== null;
 
-  const [type, setType] = useState<EntryType>('expense');
-  const [category, setCategory] = useState('');
-  const [item, setItem] = useState('');
-  const [amountStr, setAmountStr] = useState('');
-  const [dayOfMonthStr, setDayOfMonthStr] = useState('1');
-  const [startMonth, setStartMonth] = useState(() => currentMonthKeyIST());
-  const [endMonth, setEndMonth] = useState('');
-  const [active, setActive] = useState(true);
+  const [type, setType] = useState<EntryType>(() => editingRule?.type ?? 'expense');
+  const [pickedCategory, setPickedCategory] = useState(() => {
+    if (editingRule) return editingRule.category;
+    return (
+      categories.find((c) => c.type === 'expense' && !c.archived)?.name ??
+      DEFAULT_CATEGORIES.find((c) => c.type === 'expense')?.name ??
+      ''
+    );
+  });
+  const [item, setItem] = useState(() => editingRule?.item ?? '');
+  const [amountStr, setAmountStr] = useState(() =>
+    editingRule ? String(Math.round(editingRule.amount)) : ''
+  );
+  const [dayOfMonthStr, setDayOfMonthStr] = useState(() =>
+    editingRule ? String(editingRule.dayOfMonth) : '1'
+  );
+  const [startMonth, setStartMonth] = useState(
+    () => editingRule?.startMonth || currentMonthKeyIST()
+  );
+  const [endMonth, setEndMonth] = useState(() => editingRule?.endMonth || '');
+  const [active, setActive] = useState(() => editingRule?.active ?? true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -44,52 +66,17 @@ function RecurringFormModal({
     return DEFAULT_CATEGORIES.filter((c) => c.type === type);
   }, [categories, type]);
 
-  useEffect(() => {
-    if (!open) return;
-    if (editingRule) {
-      setType(editingRule.type);
-      setCategory(editingRule.category);
-      setItem(editingRule.item);
-      setAmountStr(String(Math.round(editingRule.amount)));
-      setDayOfMonthStr(String(editingRule.dayOfMonth));
-      setStartMonth(editingRule.startMonth || currentMonthKeyIST());
-      setEndMonth(editingRule.endMonth || '');
-      setActive(editingRule.active);
-    } else {
-      setType('expense');
-      const firstExpense =
-        categories.find((c) => c.type === 'expense' && !c.archived)?.name ??
-        DEFAULT_CATEGORIES.find((c) => c.type === 'expense')?.name ??
-        '';
-      setCategory(firstExpense);
-      setItem('');
-      setAmountStr('');
-      setDayOfMonthStr('1');
-      setStartMonth(currentMonthKeyIST());
-      setEndMonth('');
-      setActive(true);
-    }
-    setError(null);
-  }, [open, editingRule, categories]);
-
-  // Keep selected category valid when switching type
-  useEffect(() => {
-    if (!open) return;
-    if (!typeCategories.some((c) => c.name === category)) {
-      setCategory(typeCategories[0]?.name ?? '');
-    }
-  }, [open, typeCategories, category]);
+  const category = typeCategories.some((c) => c.name === pickedCategory)
+    ? pickedCategory
+    : (typeCategories[0]?.name ?? '');
 
   useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !saving) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
-
-  if (!open) return null;
+  }, [saving, onClose]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -220,7 +207,7 @@ function RecurringFormModal({
             <select
               id="rec-category"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => setPickedCategory(e.target.value)}
               className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3 text-base sm:text-sm text-ink-primary focus:border-brand focus:outline-none"
             >
               {typeCategories.map((c) => (

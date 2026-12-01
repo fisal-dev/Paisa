@@ -11,8 +11,12 @@ export interface ResetDeviceModalProps {
   onConfirmReset: () => Promise<void>;
 }
 
-export function ResetDeviceModal({
-  open,
+export function ResetDeviceModal(props: ResetDeviceModalProps) {
+  if (!props.open) return null;
+  return <ResetDeviceModalContent {...props} />;
+}
+
+function ResetDeviceModalContent({
   onClose,
   onConfirmReset,
 }: ResetDeviceModalProps) {
@@ -20,29 +24,15 @@ export function ResetDeviceModal({
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const pendingCount = useLiveQuery(
-    () => (open ? db.outbox.count() : Promise.resolve(0)),
-    [open],
-    0
-  );
+  const pendingCount = useLiveQuery(() => db.outbox.count(), [], 0);
 
   useEffect(() => {
-    if (!open) {
-      setSyncError(null);
-      setSyncing(false);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !resetting) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, resetting, onClose]);
-
-  if (!open) return null;
+  }, [resetting, onClose]);
 
   const handleSyncNow = async () => {
     if (syncing || resetting) return;

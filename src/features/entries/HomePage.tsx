@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, type PointerEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, ChevronRight, CornerUpLeft, Plus, Wallet } from 'lucide-react';
@@ -32,6 +32,8 @@ interface DayGroup {
 }
 
 const MONTH_SWIPE_THRESHOLD_PX = 56;
+const EMPTY_ENTRIES: Entry[] = [];
+const EMPTY_CATEGORIES: Category[] = [];
 
 export function HomePage() {
   const { openQuickAdd, openEditEntry, showToast } = useQuickAdd();
@@ -41,14 +43,8 @@ export function HomePage() {
   const today = todayIST();
 
   const paramMonth = searchParams.get('month');
-  const resolvedParamMonth =
+  const monthKey =
     paramMonth && isValidMonthKey(paramMonth) ? paramMonth : currentMonth;
-
-  const [monthKey, setMonthKey] = useState<string>(resolvedParamMonth);
-
-  useEffect(() => {
-    setMonthKey(resolvedParamMonth);
-  }, [resolvedParamMonth]);
 
   const warmEntries = getWarmHomeEntries(monthKey);
   const warmCategories = getWarmCategories();
@@ -82,8 +78,8 @@ export function HomePage() {
   );
 
   const isLoadingMonth = entriesResult === undefined;
-  const entries = entriesResult ?? [];
-  const dbCategories = dbCategoriesResult ?? [];
+  const entries = entriesResult ?? EMPTY_ENTRIES;
+  const dbCategories = dbCategoriesResult ?? EMPTY_CATEGORIES;
 
   // Keep warm cache fresh so returning from /year or /settings also paints with 0 CLS
   useEffect(() => {
@@ -136,7 +132,6 @@ export function HomePage() {
   }, [entries]);
 
   const setMonth = (nextMonth: string) => {
-    setMonthKey(nextMonth);
     setSearchParams(nextMonth === currentMonth ? {} : { month: nextMonth }, {
       replace: true,
     });

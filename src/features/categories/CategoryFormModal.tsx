@@ -20,8 +20,15 @@ interface CategoryFormModalProps {
   onSaved?: (category: Category) => void;
 }
 
-export function CategoryFormModal({
-  open,
+export function CategoryFormModal(props: CategoryFormModalProps) {
+  if (!props.open) return null;
+  const formKey = props.editingCategory
+    ? `${props.editingCategory.type}:${props.editingCategory.name}`
+    : `new:${props.initialType}`;
+  return <CategoryFormModalContent key={formKey} {...props} />;
+}
+
+function CategoryFormModalContent({
   initialType,
   editingCategory,
   existingNames,
@@ -31,39 +38,24 @@ export function CategoryFormModal({
 }: CategoryFormModalProps) {
   const isEdit = editingCategory !== null;
 
-  const [name, setName] = useState('');
-  const [type, setType] = useState<EntryType>(initialType);
-  const [icon, setIcon] = useState('🏷️');
-  const [color, setColor] = useState<string>('orange');
+  const [name, setName] = useState(() => editingCategory?.name ?? '');
+  const [type, setType] = useState<EntryType>(() => editingCategory?.type ?? initialType);
+  const [icon, setIcon] = useState(() =>
+    editingCategory ? editingCategory.icon || '🏷️' : initialType === 'income' ? '💰' : '🍽️'
+  );
+  const [color, setColor] = useState<string>(() =>
+    editingCategory ? editingCategory.color || 'slate' : initialType === 'income' ? 'emerald' : 'orange'
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    if (editingCategory) {
-      setName(editingCategory.name);
-      setType(editingCategory.type);
-      setIcon(editingCategory.icon || '🏷️');
-      setColor(editingCategory.color || 'slate');
-    } else {
-      setName('');
-      setType(initialType);
-      setIcon(initialType === 'income' ? '💰' : '🍽️');
-      setColor(initialType === 'income' ? 'emerald' : 'orange');
-    }
-    setError(null);
-  }, [open, editingCategory, initialType]);
-
-  useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !saving) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
-
-  if (!open) return null;
+  }, [saving, onClose]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

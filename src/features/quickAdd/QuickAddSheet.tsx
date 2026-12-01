@@ -31,15 +31,39 @@ const KEYPAD_TOP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
 export function QuickAddSheet() {
   const { open, editingEntry, closeSheet, showToast } = useQuickAdd();
+  if (!open) return null;
+  return (
+    <QuickAddSheetContent
+      key={editingEntry ? editingEntry.id : 'new'}
+      editingEntry={editingEntry}
+      closeSheet={closeSheet}
+      showToast={showToast}
+    />
+  );
+}
+
+interface QuickAddSheetContentProps {
+  editingEntry: ReturnType<typeof useQuickAdd>['editingEntry'];
+  closeSheet: () => void;
+  showToast: ReturnType<typeof useQuickAdd>['showToast'];
+}
+
+function QuickAddSheetContent({
+  editingEntry,
+  closeSheet,
+  showToast,
+}: QuickAddSheetContentProps) {
   const isEditMode = editingEntry !== null;
 
-  const [type, setType] = useState<EntryType>('expense');
-  const [amountDigits, setAmountDigits] = useState('');
-  const [category, setCategory] = useState('');
-  const [item, setItem] = useState('');
-  const [date, setDate] = useState(() => todayIST());
-  const [note, setNote] = useState('');
-  const [showNote, setShowNote] = useState(false);
+  const [type, setType] = useState<EntryType>(() => editingEntry?.type ?? 'expense');
+  const [amountDigits, setAmountDigits] = useState(() =>
+    editingEntry && editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : ''
+  );
+  const [category, setCategory] = useState(() => editingEntry?.category ?? '');
+  const [item, setItem] = useState(() => editingEntry?.item ?? '');
+  const [date, setDate] = useState(() => editingEntry?.date || todayIST());
+  const [note, setNote] = useState(() => editingEntry?.note ?? '');
+  const [showNote, setShowNote] = useState(() => Boolean(editingEntry?.note));
   const [addedCount, setAddedCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
@@ -59,31 +83,6 @@ export function QuickAddSheet() {
   const today = todayIST();
   const yesterday = yesterdayIST();
   const cutoff30Days = daysAgoIST(30);
-
-  // Initialize or reset form whenever sheet opens or switches between create/edit
-  useEffect(() => {
-    if (!open) return;
-
-    if (editingEntry) {
-      setType(editingEntry.type);
-      setAmountDigits(editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : '');
-      setCategory(editingEntry.category);
-      setItem(editingEntry.item);
-      setDate(editingEntry.date || todayIST());
-      setNote(editingEntry.note);
-      setShowNote(Boolean(editingEntry.note));
-      setAddedCount(0);
-    } else {
-      setType('expense');
-      setAmountDigits('');
-      setCategory('');
-      setItem('');
-      setDate(todayIST());
-      setNote('');
-      setShowNote(false);
-      setAddedCount(0);
-    }
-  }, [open, editingEntry]);
 
   // Categories for chosen type, sorted by most used in the last 30 days
   const sortedCategories = useLiveQuery(async (): Promise<Category[]> => {
@@ -192,8 +191,6 @@ export function QuickAddSheet() {
 
   // Keyboard support for desktop convenience when not typing in Item/Note/Date
   useEffect(() => {
-    if (!open) return;
-
     const handleKeyDown = (event: KeyboardEvent) => {
       if (newCategoryOpen) return;
       if (event.key === 'Escape') {
@@ -224,9 +221,7 @@ export function QuickAddSheet() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, closeSheet, newCategoryOpen]);
-
-  if (!open) return null;
+  }, [closeSheet, newCategoryOpen]);
 
   const handleTypeChange = (nextType: EntryType) => {
     if (nextType === type) return;

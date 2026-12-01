@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -62,14 +62,8 @@ export function YearPage() {
     [allEntries, currentYear]
   );
 
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-
-  // Keep selectedYear synced to availableYears (defaulting to currentYear if list changes)
-  useEffect(() => {
-    if (!availableYears.includes(selectedYear)) {
-      setSelectedYear(currentYear);
-    }
-  }, [availableYears, selectedYear, currentYear]);
+  const [pickedYear, setPickedYear] = useState<number>(currentYear);
+  const selectedYear = availableYears.includes(pickedYear) ? pickedYear : currentYear;
 
   const analytics = useMemo(
     () => selectYearAnalytics(allEntries, selectedYear, allCategories),
@@ -107,7 +101,7 @@ export function YearPage() {
             disabled={!canGoPrev}
             onClick={() => {
               const prev = availableYears[yearIndex - 1];
-              if (prev !== undefined) setSelectedYear(prev);
+              if (prev !== undefined) setPickedYear(prev);
             }}
             aria-label="Previous year"
           >
@@ -129,7 +123,7 @@ export function YearPage() {
             disabled={!canGoNext}
             onClick={() => {
               const next = availableYears[yearIndex + 1];
-              if (next !== undefined) setSelectedYear(next);
+              if (next !== undefined) setPickedYear(next);
             }}
             aria-label="Next year"
           >
@@ -168,7 +162,7 @@ export function YearPage() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedYear(y)}
+                onClick={() => setPickedYear(y)}
                 className={cn(
                   'min-h-[44px] shrink-0 rounded-full border px-4 font-mono text-xs font-bold tabular-money cursor-pointer whitespace-nowrap',
                   active
