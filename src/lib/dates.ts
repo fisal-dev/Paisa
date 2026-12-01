@@ -37,6 +37,19 @@ const istDatePartsFormatter = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
+const istHourFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: IST_TIMEZONE,
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+const istTodayDisplayFormatter = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST_TIMEZONE,
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+});
+
 const weekdayFormatter = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'UTC',
   weekday: 'short',
@@ -61,6 +74,19 @@ function extractParts(
 export function todayIST(now: Date = new Date()): string {
   const parts = extractParts(istDatePartsFormatter, now);
   return `${parts.year ?? '1970'}-${parts.month ?? '01'}-${parts.day ?? '01'}`;
+}
+
+/** Returns today's formatted date in Asia/Kolkata synchronously (e.g. `"Tue, 1 Dec"`). */
+export function formatTodayIST(now: Date = new Date()): string {
+  return istTodayDisplayFormatter.format(now);
+}
+
+/** Returns a time-of-day greeting computed synchronously in Asia/Kolkata. */
+export function greetingIST(now: Date = new Date()): string {
+  const hour = Number(istHourFormatter.format(now));
+  if (hour >= 4 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  return 'Good evening';
 }
 
 /** Shifts a `yyyy-mm-dd` date string by `deltaDays` (e.g. -1 for yesterday). */

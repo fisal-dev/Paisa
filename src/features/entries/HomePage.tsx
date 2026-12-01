@@ -9,7 +9,9 @@ import {
   currentMonthKeyIST,
   formatDayHeader,
   formatMonthYear,
+  formatTodayIST,
   getMonthShortName,
+  greetingIST,
   isValidMonthKey,
   shiftMonthKey,
   todayIST,
@@ -39,8 +41,11 @@ export function HomePage() {
   const { openQuickAdd, openEditEntry, showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const currentMonth = currentMonthKeyIST();
-  const today = todayIST();
+  const now = new Date();
+  const currentMonth = currentMonthKeyIST(now);
+  const today = todayIST(now);
+  const greeting = greetingIST(now);
+  const todayDisplay = formatTodayIST(now);
 
   const paramMonth = searchParams.get('month');
   const monthKey =
@@ -197,6 +202,22 @@ export function HomePage() {
       }}
       style={{ touchAction: 'pan-y' }}
     >
+      {/* Synchronous IST Greeting & Today's Date (present on first paint) */}
+      <div className="flex items-baseline justify-between gap-2">
+        <p
+          data-testid="home-greeting"
+          className="min-w-0 truncate text-xs font-semibold text-ink-secondary"
+        >
+          {greeting}
+        </p>
+        <p
+          data-testid="home-today-date"
+          className="shrink-0 whitespace-nowrap text-xs font-medium text-ink-muted"
+        >
+          {todayDisplay}
+        </p>
+      </div>
+
       {/* Month Switcher */}
       <div className="flex items-center justify-between gap-2">
         <Button

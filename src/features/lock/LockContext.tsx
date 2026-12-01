@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
 import { warmHomeData } from '@/lib/homeCache';
+import { resumedAfterUpdate, setUnlockedForResume } from './resumeAfterUpdate';
 
 export type LockStatus = 'setup' | 'locked' | 'unlocked';
 
@@ -24,13 +25,18 @@ export interface LockContextValue {
 const LockContext = createContext<LockContextValue | null>(null);
 
 export function LockProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<LockStatus>(() =>
-    isDeviceConfigured() ? 'locked' : 'setup'
-  );
+  const [status, setStatus] = useState<LockStatus>(() => {
+    if (!isDeviceConfigured()) return 'setup';
+    return resumedAfterUpdate ? 'unlocked' : 'locked';
+  });
   const hiddenAtRef = useRef<number | null>(null);
 
   // Prime IndexedDB + current month snapshot while the Lock screen is shown
   // so unlocking paints Home synchronously on frame 1 with zero layout shift.
+  useEffect(() => {
+    setUnlockedForResume(status === 'unlocked');
+  }, [status]);
+
   useEffect(() => {
     if (status === 'locked') {
       void warmHomeData();
