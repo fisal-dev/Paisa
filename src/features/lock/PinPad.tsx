@@ -124,7 +124,7 @@ export function PinPad({
       </div>
 
       {/* Numeric Keypad */}
-      <div className="mt-5 grid w-full max-w-[272px] grid-cols-3 justify-items-center gap-3.5">
+      <div className="paisa-pin-grid mt-5 grid w-full max-w-[272px] grid-cols-3 justify-items-center gap-3.5">
         {DIGITS.map((digit) => (
           <button
             key={digit}
@@ -132,14 +132,14 @@ export function PinPad({
             disabled={disabled}
             onClick={() => pushDigit(digit)}
             aria-label={`Digit ${digit}`}
-            className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs paisa-press paisa-hover-muted active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
+            className="paisa-pin-key flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs paisa-press paisa-hover-muted active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
           >
             {digit}
           </button>
         ))}
 
         {/* Bottom-left optional slot */}
-        <div className="flex h-16 w-16 items-center justify-center">
+        <div className="paisa-pin-key flex h-16 w-16 items-center justify-center">
           {leftAction ?? null}
         </div>
 
@@ -149,7 +149,7 @@ export function PinPad({
           disabled={disabled}
           onClick={() => pushDigit('0')}
           aria-label="Digit 0"
-          className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs transition-transform duration-100 hover:bg-surface-muted active:scale-92 active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
+          className="paisa-pin-key flex h-16 w-16 items-center justify-center rounded-2xl border border-border-subtle bg-surface font-mono text-2xl font-bold text-ink-primary shadow-xs paisa-press paisa-hover-muted active:bg-brand-soft active:border-brand disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer tabular-money"
         >
           0
         </button>
@@ -160,7 +160,7 @@ export function PinPad({
           disabled={disabled || value.length === 0}
           onClick={popDigit}
           aria-label="Delete last digit"
-          className="flex h-16 w-16 items-center justify-center rounded-2xl text-ink-secondary paisa-press paisa-hover-muted disabled:opacity-30 disabled:pointer-events-none select-none cursor-pointer"
+          className="paisa-pin-key flex h-16 w-16 items-center justify-center rounded-2xl text-ink-secondary paisa-press paisa-hover-muted disabled:opacity-30 disabled:pointer-events-none select-none cursor-pointer"
         >
           <Delete className="h-6 w-6" aria-hidden="true" />
         </button>

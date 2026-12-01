@@ -50,7 +50,13 @@ export function useLiveISTClock(): LiveISTClock {
       );
     };
 
-    const intervalId = window.setInterval(syncClock, 60_000);
+    let intervalId: number | null = null;
+    const msToNextMinute = 60_000 - (Date.now() % 60_000);
+    const boundaryTimeoutId = window.setTimeout(() => {
+      syncClock();
+      intervalId = window.setInterval(syncClock, 60_000);
+    }, msToNextMinute);
+
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         syncClock();
@@ -59,7 +65,8 @@ export function useLiveISTClock(): LiveISTClock {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      window.clearInterval(intervalId);
+      window.clearTimeout(boundaryTimeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);

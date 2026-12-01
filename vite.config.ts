@@ -6,7 +6,8 @@ import { visualizer } from 'rollup-plugin-visualizer';
 
 /**
  * Injects `<link rel="preload" as="font" type="font/woff2" crossorigin>` for the
- * primary Plus Jakarta Sans Latin variable font so it starts downloading immediately.
+ * two used Latin variable fonts (Plus Jakarta Sans + JetBrains Mono) so both start
+ * downloading immediately without layout shift.
  */
 function preloadPrimaryFontPlugin(): Plugin {
   return {
@@ -16,29 +17,28 @@ function preloadPrimaryFontPlugin(): Plugin {
       const bundle = ctx.bundle;
       if (!bundle) return html;
 
-      const primaryFont = Object.keys(bundle).find(
+      const preloadFonts = Object.keys(bundle).filter(
         (fileName) =>
-          fileName.includes('plus-jakarta-sans-latin-wght-normal') &&
-          fileName.endsWith('.woff2')
+          fileName.endsWith('.woff2') &&
+          (fileName.includes('plus-jakarta-sans-latin-wght-normal') ||
+            fileName.includes('jetbrains-mono-latin-wght-normal'))
       );
 
-      if (!primaryFont) return html;
+      if (preloadFonts.length === 0) return html;
 
       return {
         html,
-        tags: [
-          {
-            tag: 'link',
-            attrs: {
-              rel: 'preload',
-              as: 'font',
-              type: 'font/woff2',
-              href: `/${primaryFont}`,
-              crossorigin: '',
-            },
-            injectTo: 'head',
+        tags: preloadFonts.map((fileName) => ({
+          tag: 'link',
+          attrs: {
+            rel: 'preload',
+            as: 'font',
+            type: 'font/woff2',
+            href: `/${fileName}`,
+            crossorigin: '',
           },
-        ],
+          injectTo: 'head' as const,
+        })),
       };
     },
   };

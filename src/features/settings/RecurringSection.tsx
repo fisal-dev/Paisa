@@ -342,7 +342,7 @@ function RecurringFormModalContent({
                     Clear
                   </button>
                 ) : (
-                  <span className="text-[10px] text-ink-muted">Optional</span>
+                  <span className="text-[11px] text-ink-muted">Optional</span>
                 )}
               </div>
               <input

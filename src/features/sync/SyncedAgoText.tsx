@@ -43,13 +43,19 @@ export const SyncedAgoText = memo(function SyncedAgoText({
   useEffect(() => {
     if (!lastSyncedAt) return;
     const tick = () => setNowMs(Date.now());
-    const id = window.setInterval(tick, 60_000);
+    let intervalId: number | null = null;
+    const msToNextMinute = 60_000 - (Date.now() % 60_000);
+    const timeoutId = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60_000);
+    }, msToNextMinute);
     const onVis = () => {
       if (document.visibilityState === 'visible') tick();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
-      window.clearInterval(id);
+      window.clearTimeout(timeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [lastSyncedAt]);

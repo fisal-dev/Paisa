@@ -225,7 +225,7 @@ export function CategoryDonutChart({ data, totalSpent }: CategoryDonutChartProps
 
       {/* Center Total Label */}
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
           Total Spent
         </span>
         <span className="mt-0.5 font-mono text-lg font-extrabold text-ink-primary tabular-money">

@@ -257,17 +257,19 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
       )}
     >
       <div
-        className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
+        className="paisa-lock-shell mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
         style={{
           boxShadow: 'var(--shadow-shell)',
-          paddingTop: 'calc(2.5rem + var(--safe-top))',
-          paddingBottom: 'calc(1.5rem + var(--safe-bottom))',
+          paddingTop: 'max(1rem, calc(2rem + var(--safe-top)))',
+          paddingBottom: 'max(1rem, calc(1.25rem + var(--safe-bottom)))',
+          paddingLeft: 'max(1.25rem, var(--safe-left))',
+          paddingRight: 'max(1.25rem, var(--safe-right))',
         }}
       >
         {/* Top Emblem */}
-        <div className="mt-auto flex flex-col items-center text-center">
-          <BrandMark size={56} className="rounded-2xl shadow-md" />
-          <h1 className="mt-4 text-xl font-extrabold tracking-tight text-ink-primary">
+        <div className="paisa-lock-header mt-auto flex flex-col items-center text-center">
+          <BrandMark size={56} className="paisa-lock-emblem rounded-2xl shadow-md" />
+          <h1 className="mt-3 text-xl font-extrabold tracking-tight text-ink-primary">
             Paisa is locked
           </h1>
           <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
@@ -281,7 +283,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
         </div>
 
         {/* Center Offline Banner + Biometric Button + PIN Pad */}
-        <div className="my-6 flex flex-col items-center justify-center">
+        <div className="paisa-lock-center my-5 flex flex-col items-center justify-center">
           {offlineMessage ? (
             <div
               data-testid="lock-offline-banner"
@@ -355,7 +357,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
         </div>
 
         {/* Footer Reset Link */}
-        <div className="mb-auto mt-8 flex flex-col items-center gap-1 text-center">
+        <div className="paisa-lock-footer mb-auto mt-4 flex flex-col items-center gap-1 text-center">
           <button
             type="button"
             data-testid="forgot-pin-reset-btn"

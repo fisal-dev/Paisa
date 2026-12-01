@@ -360,7 +360,7 @@ export function YearPage() {
                       {m.topCategory && topStyle ? (
                         <span
                           className={cn(
-                            'inline-flex max-w-[130px] shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                            'inline-flex max-w-[130px] shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold',
                             topStyle.selectedBg,
                             topStyle.selectedBorder,
                             topStyle.selectedText
@@ -379,7 +379,7 @@ export function YearPage() {
 
                   <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-money">
                     <div className="min-w-0">
-                      <span className="block font-sans text-[10px] font-medium text-ink-muted">
+                      <span className="block font-sans text-[11px] font-medium text-ink-muted">
                         Income
                       </span>
                       <span className="block truncate whitespace-nowrap font-bold text-income">
@@ -387,7 +387,7 @@ export function YearPage() {
                       </span>
                     </div>
                     <div className="min-w-0">
-                      <span className="block font-sans text-[10px] font-medium text-ink-muted">
+                      <span className="block font-sans text-[11px] font-medium text-ink-muted">
                         Spent
                       </span>
                       <span className="block truncate whitespace-nowrap font-bold text-expense">
@@ -395,7 +395,7 @@ export function YearPage() {
                       </span>
                     </div>
                     <div className="min-w-0 text-right">
-                      <span className="block font-sans text-[10px] font-medium text-ink-muted">
+                      <span className="block font-sans text-[11px] font-medium text-ink-muted">
                         Saved
                       </span>
                       <span
