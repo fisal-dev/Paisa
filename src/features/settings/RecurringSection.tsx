@@ -305,7 +305,7 @@ function RecurringFormModalContent({
             </div>
 
             <div className="min-w-0">
-              <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="mb-1 flex h-4 items-center justify-between gap-2">
                 <label
                   htmlFor="rec-end-month"
                   className="text-xs font-semibold text-ink-secondary"

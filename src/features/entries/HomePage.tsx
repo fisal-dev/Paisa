@@ -255,7 +255,7 @@ export function HomePage() {
           <h1 className="max-w-full truncate text-base min-[360px]:text-lg font-bold tracking-tight text-ink-primary">
             {formatMonthYear(monthKey)}
           </h1>
-          <div className="flex items-center gap-1.5">
+          <div className="flex h-4 items-center gap-1.5">
             <p className="text-xs font-medium text-ink-muted tabular-money whitespace-nowrap">
               {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
             </p>

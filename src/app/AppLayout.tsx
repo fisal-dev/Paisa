@@ -94,7 +94,7 @@ function AppShell() {
         <main
           className="flex-1 px-3 pt-4 min-[360px]:px-4"
           style={{
-            paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
+            paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 5.5rem)',
             paddingLeft: 'max(0.75rem, var(--safe-left))',
             paddingRight: 'max(0.75rem, var(--safe-right))',
           }}
