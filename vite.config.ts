@@ -101,20 +101,28 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          // Keep heavy on-click SheetJS chunk out of initial precache; cache on first use instead
-          globIgnores: ['**/xlsx-*.js'],
+          // Keep heavy on-click export libraries & PDF fonts out of initial precache; cache on first use
+          globIgnores: [
+            '**/exceljs-*.js',
+            '**/jspdf-*.js',
+            '**/pdf-fonts-*.js',
+            '**/NotoSans-*.ttf',
+            '**/html2canvas*.js',
+            '**/purify*.js',
+            '**/index.es-*.js',
+          ],
           navigateFallback: '/index.html',
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
             {
-              urlPattern: /\/assets\/xlsx-.*\.js$/,
+              urlPattern: /\/assets\/(?:exceljs|jspdf|pdf-fonts)-.*\.js$|\/assets\/NotoSans-.*\.ttf$/,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'paisa-export-xlsx',
+                cacheName: 'paisa-export-libs',
                 expiration: {
-                  maxEntries: 2,
+                  maxEntries: 6,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
               },
@@ -148,7 +156,28 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       sourcemap: false,
-      chunkSizeWarningLimit: 550,
+      chunkSizeWarningLimit: 1100,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/exceljs') || id.includes('node_modules\\exceljs')) {
+              return 'exceljs';
+            }
+            if (
+              id.includes('node_modules/jspdf') ||
+              id.includes('node_modules\\jspdf') ||
+              id.includes('node_modules/fflate') ||
+              id.includes('node_modules\\fflate')
+            ) {
+              return 'jspdf';
+            }
+            if (id.includes('features/export/fonts') || id.includes('features\\export\\fonts')) {
+              return 'pdf-fonts';
+            }
+            return undefined;
+          },
+        },
+      },
     },
     resolve: {
       alias: {

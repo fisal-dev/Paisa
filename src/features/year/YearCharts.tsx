@@ -12,7 +12,11 @@ import {
   YAxis,
 } from 'recharts';
 import { formatCompactINR, formatINR } from '@/lib/money';
-import type { CategorySpendItem, MonthlyBarPoint } from './selectors';
+import type {
+  CategorySpendItem,
+  MonthlyBarPoint,
+  StackedMonthlyChartData,
+} from './selectors';
 
 let hasAnimatedYearBarsThisSession = false;
 
@@ -228,6 +232,123 @@ export function CategoryDonutChart({ data, totalSpent }: CategoryDonutChartProps
           {formatCompactINR(totalSpent)}
         </span>
       </div>
+    </div>
+  );
+}
+
+interface StackedTooltipProps {
+  active?: boolean;
+  label?: string;
+  payload?: ReadonlyArray<{ name?: string; value?: number; color?: string }>;
+}
+
+function StackedTooltip({ active, label, payload }: StackedTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const nonZero = payload
+    .filter((p) => typeof p.value === 'number' && p.value > 0)
+    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  if (nonZero.length === 0) return null;
+  const total = nonZero.reduce((sum, p) => sum + (p.value ?? 0), 0);
+
+  return (
+    <div className="rounded-xl border border-border-subtle bg-surface px-3 py-2 text-xs shadow-lg">
+      <p className="font-bold text-ink-primary">{label}</p>
+      <div className="mt-1.5 flex flex-col gap-0.5 font-mono tabular-money">
+        {nonZero.map((item) => (
+          <div key={item.name} className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 font-sans text-ink-secondary">
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: item.color }}
+                aria-hidden="true"
+              />
+              {item.name}
+            </span>
+            <span className="font-semibold text-ink-primary">
+              {formatINR(item.value ?? 0)}
+            </span>
+          </div>
+        ))}
+        <div className="mt-1 flex items-center justify-between gap-4 border-t border-border-subtle pt-1">
+          <span className="font-sans text-ink-muted">Total</span>
+          <span className="font-bold text-ink-primary">{formatINR(total)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface StackedMonthlyChartProps {
+  data: StackedMonthlyChartData;
+  highlightedCategory: string | null;
+}
+
+export function StackedMonthlyChart({
+  data,
+  highlightedCategory,
+}: StackedMonthlyChartProps) {
+  const [animateBars] = useState(() => !prefersReducedMotion());
+
+  const chartData = data.points.map((pt) => ({
+    monthKey: pt.monthKey,
+    monthLabel: pt.monthLabel,
+    ...pt.values,
+  }));
+
+  return (
+    <div className="h-[220px] w-full" data-testid="year-stacked-chart">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart
+          data={chartData}
+          margin={{ top: 8, right: 4, left: -16, bottom: 0 }}
+          barCategoryGap="24%"
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            vertical={false}
+            stroke="var(--border-subtle)"
+          />
+          <XAxis
+            dataKey="monthLabel"
+            axisLine={false}
+            tickLine={false}
+            tick={{ fill: 'var(--text-muted)', fontSize: 10, fontWeight: 600 }}
+            minTickGap={4}
+            interval="preserveStartEnd"
+          />
+          <YAxis
+            axisLine={false}
+            tickLine={false}
+            tick={{ fill: 'var(--text-muted)', fontSize: 10 }}
+            tickFormatter={(v: number) => (v === 0 ? '0' : formatCompactINR(v))}
+            width={56}
+          />
+          <Tooltip
+            content={<StackedTooltip />}
+            cursor={{ fill: 'var(--bg-surface-muted)', opacity: 0.6 }}
+          />
+          {data.series.map((s, idx) => {
+            const dimmed =
+              highlightedCategory !== null && highlightedCategory !== s.name;
+            const isTop = idx === data.series.length - 1;
+            return (
+              <Bar
+                key={s.name}
+                dataKey={s.name}
+                name={s.name}
+                stackId="spend"
+                fill={s.hex}
+                fillOpacity={dimmed ? 0.18 : 1}
+                radius={isTop ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                maxBarSize={20}
+                isAnimationActive={animateBars}
+                animationDuration={320}
+                animationEasing="ease-out"
+              />
+            );
+          })}
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }

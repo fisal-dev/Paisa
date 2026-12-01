@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
 import { useSearchParams } from 'react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronLeft, ChevronRight, CornerUpLeft, Plus, Wallet } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CornerUpLeft, Download, Plus, Wallet } from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { DEFAULT_CATEGORIES } from '@/lib/categoryColors';
@@ -30,6 +39,8 @@ interface DayGroup {
   daySpent: number;
 }
 
+const ExportDialog = lazy(() => import('@/features/export/ExportDialog'));
+
 const MONTH_SWIPE_THRESHOLD_PX = 56;
 const EMPTY_ENTRIES: Entry[] = [];
 const EMPTY_CATEGORIES: Category[] = [];
@@ -44,6 +55,7 @@ export function HomePage() {
     seq: 0,
   });
   const [collapsingIds, setCollapsingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [exportOpen, setExportOpen] = useState(false);
   const [mountSnapshotIds, setMountSnapshotIds] = useState<ReadonlySet<string> | null>(() => {
     const warm = getWarmHomeEntries(currentMonth);
     return warm ? new Set(warm.map((e) => e.id)) : null;
@@ -240,8 +252,8 @@ export function HomePage() {
         </p>
       </div>
 
-      {/* Month Switcher */}
-      <div className="flex items-center justify-between gap-2">
+      {/* Month Switcher — fixed 44px row height, entries line fixed at h-4 */}
+      <div className="flex h-11 items-center justify-between gap-1.5">
         <Button
           variant="secondary"
           size="icon"
@@ -251,8 +263,8 @@ export function HomePage() {
           <ChevronLeft className="h-5 w-5" />
         </Button>
 
-        <div className="flex min-w-0 flex-1 flex-col items-center text-center">
-          <h1 className="max-w-full truncate text-base min-[360px]:text-lg font-bold tracking-tight text-ink-primary">
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center text-center">
+          <h1 className="max-w-full truncate text-base min-[360px]:text-lg font-bold leading-tight tracking-tight text-ink-primary">
             {formatMonthYear(monthKey)}
           </h1>
           <div className="flex h-4 items-center gap-1.5">
@@ -278,14 +290,24 @@ export function HomePage() {
           </div>
         </div>
 
-        <Button
-          variant="secondary"
-          size="icon"
-          onClick={() => handleShiftMonth(1)}
-          aria-label="Next month"
-        >
-          <ChevronRight className="h-5 w-5" />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={() => handleShiftMonth(1)}
+            aria-label="Next month"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </Button>
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={() => setExportOpen(true)}
+            aria-label="Export"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
 
       {/* Directional slide wrapper for month switches (un-animated on first paint) */}
@@ -389,6 +411,16 @@ export function HomePage() {
           )}
         </section>
       </div>
+
+      {exportOpen ? (
+        <Suspense fallback={null}>
+          <ExportDialog
+            open={exportOpen}
+            initialPeriod={{ kind: 'month', monthKey }}
+            onClose={() => setExportOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

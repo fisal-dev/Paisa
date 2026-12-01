@@ -2,7 +2,7 @@
 
 Personal, offline-first salary and expense tracker PWA (single user, Indian Rupees) backed by your private Google Sheet and hosted on Cloudflare Pages.
 
-- **Frontend:** React 18, Vite, strict TypeScript, Tailwind CSS v4, Dexie (IndexedDB), `vite-plugin-pwa` (Workbox), lazy Recharts (`/year`), lazy SheetJS (`xlsx` on click).
+- **Frontend:** React 18, Vite, strict TypeScript, Tailwind CSS v4, Dexie (IndexedDB), `vite-plugin-pwa` (Workbox), lazy Recharts (`/year`), lazy ExcelJS + jsPDF exports (loaded on click and cached for offline use).
 - **Backend:** Google Apps Script Web App (`backend/Code.gs`) bound to a single private Google Sheet (`Paisa DB`).
 - **Security:** 32-character secret key stored only as a SHA-256 hash in `Settings!apiKeyHash` (never in `.env` or source code) + 4-digit salted SHA-256 device PIN with 5-minute background auto-lock.
 
@@ -63,6 +63,17 @@ npm run preview
 2. Tap the **Share** button (square with upward arrow) -> scroll down and tap **Add to Home Screen** -> **Add**.
 3. Launch **Paisa** from your home screen (opens standalone in portrait mode).
 4. The installed app has its own storage, separate from Safari, so do setup inside the home-screen app.
+
+---
+
+## Export
+
+Open the **Export** dialog from **Home** (download icon in the month header, defaults to the viewed month), **Year** (`Export <year>`, defaults to that year), or **Settings → Export → Export data** (defaults to all years).
+
+- **Periods:** This month (`Paisa_<Month>_<Year>`), This year (`Paisa_<Year>`), or All years (`Paisa_All_Years`), with live entry count & spend preview.
+- **Excel (`.xlsx`, ExcelJS):** Styled report workbook with navy headers, zebra banding, frozen panes, print setup, auto-filter, real UTC Excel dates (`DD-MMM-YYYY`), `"₹"#,##0` currency formatting, and sheets for **Summary** (KPI cards, highlights, top 5 categories), **Entries** (day-grouped for months, flat filtered table for year/all), **By Category** (expense & income subtotals), **Monthly** (year exports), and **Years** (all-years exports).
+- **PDF (`.pdf`, jsPDF + AutoTable):** Print-ready A4 portrait statement with embedded Latin + `₹` Noto Sans fonts, navy header band, KPI cards, inline monthly/yearly bar charts, category share bars, grouped transaction tables with repeating headers, and page footers.
+- **Offline & Bundle Size:** Export libraries and PDF fonts are dynamically imported only when exporting (never in the initial bundle) and cached via Workbox `CacheFirst` (`paisa-export-libs`) so subsequent exports work offline.
 
 ---
 

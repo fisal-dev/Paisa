@@ -5,7 +5,6 @@ import {
   Fingerprint,
   Info,
   KeyRound,
-  Loader2,
   Lock,
   Monitor,
   Moon,
@@ -15,7 +14,7 @@ import {
 } from 'lucide-react';
 import pkg from '../../../package.json';
 import { Badge, Button, Card, cn } from '@/components/ui';
-import { exportAllToExcel } from '@/features/export';
+import { ExportDialog } from '@/features/export/ExportDialog';
 import {
   clearBiometricCredential,
   isBiometricEnabled,
@@ -51,7 +50,7 @@ export function SettingsPage() {
   const [changePinOpen, setChangePinOpen] = useState(false);
   const [confirmBiometricOpen, setConfirmBiometricOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [exportingAll, setExportingAll] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -87,17 +86,6 @@ export function SettingsPage() {
     setBiometricEnabled(true);
     setConfirmBiometricOpen(false);
     showToast('Fingerprint unlock enabled');
-  };
-
-  const handleExportAll = async () => {
-    if (exportingAll) return;
-    setExportingAll(true);
-    try {
-      const filename = await exportAllToExcel();
-      showToast(`Exported ${filename}`);
-    } finally {
-      setExportingAll(false);
-    }
   };
 
   const syncBadgeLabel =
@@ -247,32 +235,27 @@ export function SettingsPage() {
       <section aria-label="Export" className="flex flex-col gap-3">
         <h2 className="text-sm font-bold text-ink-primary">Export</h2>
         <Card padded={false} className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+          <button
+            type="button"
+            data-testid="settings-export-data"
+            onClick={() => setExportOpen(true)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-muted paisa-press cursor-pointer"
+          >
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
                 <Download className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-ink-primary">
-                  Export all years (.xlsx)
+                  Export data
                 </p>
                 <p className="truncate text-xs text-ink-muted">
-                  Entries, summaries, categories & years
+                  Excel workbook or print-ready PDF report
                 </p>
               </div>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={exportingAll}
-              onClick={() => void handleExportAll()}
-            >
-              {exportingAll ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : null}
-              <span>{exportingAll ? 'Exporting…' : 'Export all'}</span>
-            </Button>
-          </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          </button>
         </Card>
       </section>
 
@@ -402,6 +385,11 @@ export function SettingsPage() {
         </Card>
       </section>
 
+      <ExportDialog
+        open={exportOpen}
+        initialPeriod={{ kind: 'all' }}
+        onClose={() => setExportOpen(false)}
+      />
       <ConfirmPinModal
         open={confirmBiometricOpen}
         title="Confirm your PIN"
