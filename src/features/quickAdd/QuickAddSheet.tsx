@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Button, cn } from '@/components/ui';
+import { Button, cn, useBodyScrollLock } from '@/components/ui';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
 import { formatShortDate } from '@/lib/dates';
 import {
@@ -36,6 +36,7 @@ export function QuickAddSheet() {
   const [sheetVisible, setSheetVisible] = useState(false);
   const [animating, setAnimating] = useState(false);
   const [prevOpen, setPrevOpen] = useState(open);
+  useBodyScrollLock(open);
 
   if (open !== prevOpen) {
     setPrevOpen(open);

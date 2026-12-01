@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, Portal } from '@/components/ui';
 import { clearBiometricCredential } from './biometric';
 import { PinPad } from './PinPad';
 import { clearLockoutState, savePin, verifyPin } from './storage';
@@ -111,6 +111,7 @@ function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
           : 'PIN updated';
 
   return (
+    <Portal>
     <div
       className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
@@ -168,5 +169,6 @@ function ChangePinModalContent({ onClose, onPinChanged }: ChangePinModalProps) {
         )}
       </div>
     </div>
+    </Portal>
   );
 }

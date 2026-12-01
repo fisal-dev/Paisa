@@ -6,3 +6,4 @@ export { Card } from './Card';
 export type { CardProps } from './Card';
 export { cn } from './cn';
 export { PageLoader } from './PageLoader';
+export { Portal, useBodyScrollLock } from './Portal';

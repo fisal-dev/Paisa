@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, Portal } from '@/components/ui';
 import { sync } from '@/features/sync/syncEngine';
 import { db } from '@/lib/db';
 
@@ -69,6 +69,7 @@ function ResetDeviceModalContent({
       : `${pendingCount} changes haven't synced yet. They will be lost.`;
 
   return (
+    <Portal>
     <div
       className="paisa-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
       role="dialog"
@@ -163,6 +164,7 @@ function ResetDeviceModalContent({
         </div>
       </div>
     </div>
+    </Portal>
   );
 }
 

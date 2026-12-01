@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, X } from 'lucide-react';
-import { Button, cn } from '@/components/ui';
+import { Button, cn, Portal } from '@/components/ui';
 import {
   CATEGORY_COLOR_NAMES,
   CATEGORY_EMOJI_PRESETS,
@@ -96,6 +96,7 @@ function CategoryFormModalContent({
   };
 
   return (
+    <Portal>
     <div
       className="paisa-backdrop-in fixed inset-0 z-[55] flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
@@ -281,5 +282,6 @@ function CategoryFormModalContent({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }

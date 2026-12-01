@@ -1,3 +1,4 @@
+import { Portal } from '@/components/ui';
 import { useEffect, useState } from 'react';
 import { Fingerprint, X } from 'lucide-react';
 import { PinPad } from './PinPad';
@@ -66,6 +67,7 @@ function ConfirmPinModalContent({
   };
 
   return (
+    <Portal>
     <div
       className="paisa-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] overscroll-contain"
       role="dialog"
@@ -122,5 +124,6 @@ function ConfirmPinModalContent({
         />
       </div>
     </div>
+    </Portal>
   );
 }

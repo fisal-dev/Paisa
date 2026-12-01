@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2, Pencil, Play, Plus, Repeat, X } from 'lucide-react';
-import { Button, Card, cn } from '@/components/ui';
+import { Button, Card, cn, Portal } from '@/components/ui';
 import { useSync } from '@/features/sync/SyncContext';
 import { api, ApiError } from '@/lib/api';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
@@ -136,6 +136,7 @@ function RecurringFormModalContent({
   };
 
   return (
+    <Portal>
     <div
       className="paisa-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
@@ -388,6 +389,7 @@ function RecurringFormModalContent({
         </form>
       </div>
     </div>
+    </Portal>
   );
 }
 
