@@ -132,13 +132,16 @@ export function SwipeableEntryRow({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-0 flex items-center justify-end pr-4 text-white',
+            'pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center overflow-hidden text-white',
             pastThreshold ? 'bg-rose-600' : 'bg-rose-500'
           )}
+          style={{ width: -offsetX }}
         >
-          <div className="flex items-center gap-1.5 text-xs font-bold">
-            <Trash2 className="h-4 w-4" />
-            <span>{pastThreshold ? 'Release to delete' : 'Delete'}</span>
+          <div className="flex min-w-[72px] flex-col items-center gap-0.5 text-[11px] font-bold">
+            <Trash2
+              className={cn('h-5 w-5 transition-transform duration-150', pastThreshold && 'scale-125')}
+            />
+            <span>{pastThreshold ? 'Release' : 'Delete'}</span>
           </div>
         </div>
       ) : null}
