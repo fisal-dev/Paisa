@@ -30,6 +30,8 @@ import {
   subscribeSyncSuccess,
   sync,
   SYNC_INTERVAL_MS,
+  type SyncErrorKind,
+  type SyncOptions,
   type SyncRunResult,
 } from './syncEngine';
 
@@ -42,8 +44,10 @@ export interface UseSyncResult {
   isSyncing: boolean;
   lastSyncedAt: string | null;
   lastError: string | null;
+  lastErrorKind: SyncErrorKind | null;
+  nextRetryAt: number | null;
   online: boolean;
-  syncNow: () => Promise<SyncRunResult>;
+  syncNow: (options?: SyncOptions) => Promise<SyncRunResult>;
 }
 
 const SyncContext = createContext<UseSyncResult | null>(null);
@@ -111,9 +115,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     [lockStatus, lastSuccessTimestamp]
   );
 
-  const syncNow = useCallback(async (): Promise<SyncRunResult> => {
+  const syncNow = useCallback(async (options?: SyncOptions): Promise<SyncRunResult> => {
     clearRetryTimer();
-    return sync();
+    return sync(options);
   }, []);
 
   // Reset engine state whenever locked or returning to setup
@@ -212,10 +216,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const status: SyncBadgeStatus = useMemo(() => {
     if (!isConfigured) return 'not_configured';
     if (!online) return 'offline';
-    if (engine.lastError !== null) return 'error';
+    if (engine.lastError !== null) {
+      return engine.lastErrorKind === 'timeout' ? 'slow' : 'error';
+    }
     if (pendingCount > 0) return 'pending';
     return 'synced';
-  }, [isConfigured, online, engine.lastError, pendingCount]);
+  }, [isConfigured, online, engine.lastError, engine.lastErrorKind, pendingCount]);
 
   const value = useMemo<UseSyncResult>(
     () => ({
@@ -224,10 +230,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       isSyncing: engine.isSyncing,
       lastSyncedAt,
       lastError: engine.lastError,
+      lastErrorKind: engine.lastErrorKind,
+      nextRetryAt: engine.nextRetryAt,
       online,
       syncNow,
     }),
-    [status, pendingCount, engine.isSyncing, lastSyncedAt, engine.lastError, online, syncNow]
+    [
+      status,
+      pendingCount,
+      engine.isSyncing,
+      lastSyncedAt,
+      engine.lastError,
+      engine.lastErrorKind,
+      engine.nextRetryAt,
+      online,
+      syncNow,
+    ]
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

@@ -78,7 +78,13 @@ export interface MetaRecord {
   value: string;
 }
 
-export type SyncBadgeStatus = 'not_configured' | 'synced' | 'pending' | 'offline' | 'error';
+export type SyncBadgeStatus =
+  | 'not_configured'
+  | 'synced'
+  | 'pending'
+  | 'offline'
+  | 'slow'
+  | 'error';
 
 export interface ApiSuccessResponse<T> {
   ok: true;
@@ -145,13 +151,16 @@ export interface PullPayload {
   since?: string;
   includeSlips?: boolean;
   slipsSince?: string;
+  knownVersion?: string;
 }
 
 export interface PullData {
-  entries: Entry[];
-  categories: Category[];
-  recurring: RecurringRule[];
+  entries?: Entry[];
+  categories?: Category[];
+  recurring?: RecurringRule[];
   slips?: Slip[];
+  dataVersion?: string;
+  unchanged?: boolean;
 }
 
 export type CategoryUpsertInput = Category & { prevName?: string };

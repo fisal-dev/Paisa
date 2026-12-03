@@ -55,7 +55,7 @@ function AnimatedOutlet({ tabIndex }: { tabIndex: number }) {
     <div
       key={location.pathname}
       data-testid="animated-route-view"
-      className={animClass}
+      className={cn('flex flex-1 flex-col min-h-0', animClass)}
     >
       <Outlet />
     </div>
@@ -90,6 +90,7 @@ function AppShell() {
   }, []);
 
   const activeTabIndex = getActiveTabIndex(location.pathname);
+  const isHomeRoute = activeTabIndex === 0;
 
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
@@ -136,9 +137,11 @@ function AppShell() {
 
         {/* Main Content — overflow-x: clip prevents horizontal overflow during slides */}
         <main
-          className="flex-1 overflow-x-clip px-3 pt-4 min-[360px]:px-4"
+          className="flex flex-1 flex-col overflow-x-clip px-3 pt-4 min-[360px]:px-4"
           style={{
-            paddingBottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
+            paddingBottom: isHomeRoute
+              ? 'calc(var(--tabbar-height) + var(--safe-bottom))'
+              : 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
             paddingLeft: 'max(0.75rem, var(--safe-left))',
             paddingRight: 'max(0.75rem, var(--safe-right))',
           }}

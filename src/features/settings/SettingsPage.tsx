@@ -119,23 +119,25 @@ export function SettingsPage() {
       ? 'Not set up'
       : status === 'offline'
         ? 'Offline'
-        : status === 'error'
-          ? 'Error'
-          : isSyncing
-            ? 'Syncing…'
-            : status === 'pending'
-              ? `${pendingCount} pending`
-              : 'Synced';
+        : isSyncing
+          ? 'Syncing…'
+          : status === 'slow'
+            ? 'Sync slow, retrying'
+            : status === 'error'
+              ? 'Error'
+              : status === 'pending'
+                ? `${pendingCount} pending`
+                : 'Synced';
 
   const syncBadgeTone =
     status === 'not_configured'
       ? 'neutral'
-      : status === 'offline'
+      : status === 'offline' || (status === 'slow' && !isSyncing)
         ? 'warning'
-        : status === 'error'
-          ? 'expense'
-          : status === 'pending' || isSyncing
-            ? 'brand'
+        : isSyncing || status === 'pending'
+          ? 'brand'
+          : status === 'error'
+            ? 'expense'
             : 'income';
 
   const activeThemeIdx = Math.max(
@@ -278,7 +280,7 @@ export function SettingsPage() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void syncNow()}
+              onClick={() => void syncNow({ manual: true })}
               disabled={isSyncing || status === 'offline' || status === 'not_configured'}
             >
               <RefreshCw

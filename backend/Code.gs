@@ -328,6 +328,28 @@ function generateRecurring() {
  * ========================================================================== */
 
 function handlePull_(ss, payload) {
+  const props = PropertiesService.getScriptProperties();
+  let dataVersion = props.getProperty(DATA_VERSION_PROP) || '';
+  const verifiedAt = Number(props.getProperty(DATA_VERIFIED_AT_PROP)) || 0;
+  const knownVersion =
+    payload && typeof payload.knownVersion === 'string' ? payload.knownVersion : '';
+
+  // Nothing written since the client's last full pull, and verified recently: skip all Sheet reads.
+  if (
+    knownVersion !== '' &&
+    dataVersion !== '' &&
+    knownVersion === dataVersion &&
+    Date.now() - verifiedAt < DATA_VERSION_MAX_AGE_MS
+  ) {
+    return { unchanged: true, dataVersion: dataVersion };
+  }
+
+  // Full read: make sure a version exists, and read it BEFORE the Sheet so a concurrent write is never hidden.
+  if (dataVersion === '') {
+    bumpDataVersion_();
+    dataVersion = props.getProperty(DATA_VERSION_PROP) || '';
+  }
+
   const since =
     payload && typeof payload.since === 'string' && payload.since.trim() !== ''
       ? payload.since.trim()
@@ -357,6 +379,7 @@ function handlePull_(ss, payload) {
     entries: entries,
     categories: categories,
     recurring: recurring,
+    dataVersion: dataVersion,
   };
 
   // Speed: let one pull carry the slips too (one round trip instead of two).
@@ -368,6 +391,7 @@ function handlePull_(ss, payload) {
     result.slips = handleListSlips_(ss, { since: slipsSince }).slips;
   }
 
+  props.setProperty(DATA_VERIFIED_AT_PROP, String(Date.now()));
   return result;
 }
 
@@ -948,6 +972,12 @@ function constantTimeEquals_(a, b) {
  * ========================================================================== */
 
 const SCHEMA_OK_CACHE_KEY = 'schemaOk:v7';
+
+// Data version: bumped on every write; lets pull answer "unchanged" without reading the Sheet.
+const DATA_VERSION_PROP = 'dataVersion';
+const DATA_VERIFIED_AT_PROP = 'dataVerifiedAt';
+const DATA_VERSION_MAX_AGE_MS = 10 * 60 * 1000; // force a real Sheet read at least every 10 minutes
+
 const SCHEMA_OK_CACHE_SECONDS = 3600;
 const API_KEY_HASH_CACHE_KEY = 'apiKeyHash';
 const API_KEY_HASH_CACHE_SECONDS = 600;
@@ -1238,6 +1268,17 @@ function isBlankRow_(row) {
   return true;
 }
 
+function bumpDataVersion_() {
+  try {
+    PropertiesService.getScriptProperties().setProperty(
+      DATA_VERSION_PROP,
+      String(Date.now()) + '-' + Math.floor(Math.random() * 1e6)
+    );
+  } catch (err) {
+    // Never fail a write because the version could not be bumped.
+  }
+}
+
 function withPropLock_(fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
@@ -1258,6 +1299,7 @@ function withScriptLock_(fn) {
   try {
     const result = fn();
     SpreadsheetApp.flush();
+    bumpDataVersion_();
     return result;
   } finally {
     lock.releaseLock();

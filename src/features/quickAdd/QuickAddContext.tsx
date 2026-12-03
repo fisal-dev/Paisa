@@ -135,6 +135,10 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   return <QuickAddContext.Provider value={value}>{children}</QuickAddContext.Provider>;
 }
 
+export function useOptionalQuickAdd(): QuickAddContextValue | null {
+  return useContext(QuickAddContext);
+}
+
 export function useQuickAdd(): QuickAddContextValue {
   const ctx = useContext(QuickAddContext);
   if (!ctx) {

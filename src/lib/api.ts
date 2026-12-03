@@ -32,6 +32,7 @@ import type {
 } from './types';
 
 export const API_TIMEOUT_MS = 15_000;
+export const SYNC_PULL_TIMEOUT_MS = 30_000;
 export const SLIP_TRANSFER_TIMEOUT_MS = 60_000;
 export const WARM_SKIP_AFTER_KEYED_MS = 5 * 60 * 1000; // Skip warm if a keyed call succeeded within 5 min
 
@@ -139,7 +140,9 @@ export async function post<TAction extends ApiAction>(
   const timeoutMs =
     action === 'uploadSlip' || action === 'getSlip'
       ? SLIP_TRANSFER_TIMEOUT_MS
-      : API_TIMEOUT_MS;
+      : action === 'pull' || action === 'batchUpsert' || action === 'listSlips'
+        ? SYNC_PULL_TIMEOUT_MS
+        : API_TIMEOUT_MS;
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = import.meta.env.DEV ? performance.now() : 0;
 
@@ -163,7 +166,7 @@ export async function post<TAction extends ApiAction>(
       console.debug(`[api] ${action} ${Math.round(performance.now() - startedAt)}ms (err)`);
     }
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError('Request timed out after 15 seconds.', {
+      throw new ApiError(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds.`, {
         isTimeout: true,
         code: 'TIMEOUT',
       });

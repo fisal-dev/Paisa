@@ -66,7 +66,7 @@ const MONTH_SWIPE_THRESHOLD_PX = 56;
 const visitedMonthsThisSession = new Set<string>();
 
 export function HomePage() {
-  const { openQuickAdd, openQuickAddPrefilled, openEditEntry, showToast } = useQuickAdd();
+  const { open: quickAddOpen, openQuickAdd, openQuickAddPrefilled, openEditEntry, showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentMonth, today, greeting, todayDisplay } = useLiveISTClock();
@@ -201,8 +201,16 @@ export function HomePage() {
 
   const handleMonthSwipeStart = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+    if (quickAddOpen || exportOpen) return;
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('[data-entry-row]')) return;
+    if (
+      target?.closest(
+        '[data-entry-row], button, a, input, textarea, select, [data-testid="payslip-banners"], [data-testid="app-bottom-tabbar"], [role="dialog"]'
+      )
+    ) {
+      return;
+    }
     swipeStartRef.current = {
       x: event.clientX,
       y: event.clientY,
@@ -233,13 +241,13 @@ export function HomePage() {
   return (
     <div
       data-testid="home-month-view"
-      className="flex flex-col gap-5"
+      className="flex flex-1 min-h-0 flex-col gap-5"
       onPointerDown={handleMonthSwipeStart}
       onPointerUp={handleMonthSwipeEnd}
       onPointerCancel={() => {
         swipeStartRef.current = null;
       }}
-      style={{ touchAction: 'pan-y' }}
+      style={{ touchAction: 'pan-y', paddingBottom: '6.5rem' }}
     >
       {/* New payslip banners (email / share only, max 2 stacked + "+N more") */}
       {newPayslipBanners.length > 0 ? (

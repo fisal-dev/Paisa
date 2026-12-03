@@ -26,16 +26,26 @@ import type {
 
 export const SYNC_INTERVAL_MS = 60_000; // 60 s while visible
 export const SAVE_SYNC_DEBOUNCE_MS = 1_000; // 1 s after any save
-const BACKOFF_BASE_MS = 2_000;
-const BACKOFF_MAX_MS = 5 * 60 * 1000;
+// Backoff schedule: 5s, 15s, 45s, 2m, 5m (cap)
+export const BACKOFF_SCHEDULE_MS = [5_000, 15_000, 45_000, 120_000, 300_000] as const;
+const BACKOFF_JITTER_RATIO = 0.15; // +/- 15% jitter
+const DATA_VERSION_MAX_AGE_MS = 10 * 60 * 1000; // 10 minutes
 const PULL_OVERLAP_MS = 5 * 60 * 1000; // 5-minute overlap window to close server read/write races
 const SYNC_SCHEMA_VERSION = 2;
+
+export type SyncErrorKind = 'timeout' | 'error';
 
 export interface SyncEngineSnapshot {
   isSyncing: boolean;
   lastError: string | null;
+  lastErrorKind: SyncErrorKind | null;
   consecutiveFailures: number;
   nextRetryAt: number | null;
+}
+
+export interface SyncOptions {
+  /** Manual refresh / user tap: bypasses `knownVersion` short-circuit. */
+  manual?: boolean;
 }
 
 export interface SyncRunResult {
@@ -43,7 +53,9 @@ export interface SyncRunResult {
   skipped?: 'not_configured' | 'offline';
   pushedCount?: number;
   pulledEntries?: number;
+  unchanged?: boolean;
   error?: string;
+  errorKind?: SyncErrorKind;
 }
 
 type SyncListener = () => void;
@@ -51,6 +63,7 @@ type SyncListener = () => void;
 let snapshot: SyncEngineSnapshot = {
   isSyncing: false,
   lastError: null,
+  lastErrorKind: null,
   consecutiveFailures: 0,
   nextRetryAt: null,
 };
@@ -59,8 +72,16 @@ const listeners = new Set<SyncListener>();
 const syncSuccessListeners = new Set<SyncListener>();
 let inFlightPromise: Promise<SyncRunResult> | null = null;
 let rerunRequested = false;
+let rerunManual = false;
 let retryTimerId: number | null = null;
 let lastSyncSuccessAt = 0;
+
+export function computeBackoffDelayMs(consecutiveFailures: number): number {
+  const idx = Math.max(0, Math.min(consecutiveFailures - 1, BACKOFF_SCHEDULE_MS.length - 1));
+  const base = BACKOFF_SCHEDULE_MS[idx]!;
+  const jitter = Math.round(base * (Math.random() * (BACKOFF_JITTER_RATIO * 2) - BACKOFF_JITTER_RATIO));
+  return Math.max(1_000, base + jitter);
+}
 
 export function subscribeSyncSuccess(listener: SyncListener): () => void {
   syncSuccessListeners.add(listener);
@@ -105,10 +126,12 @@ export function clearRetryTimer(): void {
 export function resetSyncEngineState(): void {
   clearRetryTimer();
   rerunRequested = false;
+  rerunManual = false;
   lastSyncSuccessAt = 0;
   emit({
     isSyncing: false,
     lastError: null,
+    lastErrorKind: null,
     consecutiveFailures: 0,
     nextRetryAt: null,
   });
@@ -185,7 +208,7 @@ async function mergePulledSlips(
   });
 }
 
-async function runSyncOnce(): Promise<SyncRunResult> {
+async function runSyncOnce(options?: SyncOptions): Promise<SyncRunResult> {
   if (!isStoreUnlocked() || !getRuntimeCredentials()) {
     return { ok: false, skipped: 'not_configured' };
   }
@@ -202,6 +225,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
     // 1. Skip the push step entirely when the outbox is empty
     const outboxRows = getAllOutbox();
     let pushedCount = 0;
+    let pushedAny = false;
 
     if (outboxRows.length > 0) {
       const sentSeqs: number[] = [];
@@ -261,6 +285,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
           categories: categoriesToPush,
           recurring: recurringToPush,
         });
+        pushedAny = true;
       }
 
       if (!isStoreUnlocked()) {
@@ -298,6 +323,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
             dataBase64: bytesToBase64(new Uint8Array(rawBytes)),
           });
           if (isStoreUnlocked()) {
+            pushedAny = true;
             await applyPulledSlips({
               slipsToPut: [uploadRes.data.slip],
               metaUpdates: [],
@@ -315,6 +341,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
             entryId: slip.entryId ?? '',
           });
           if (isStoreUnlocked()) {
+            pushedAny = true;
             await applyPulledSlips({
               slipsToPut: [updRes.data.slip],
               metaUpdates: [],
@@ -324,6 +351,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
         } else if (sRow.table === 'slipDelete') {
           try {
             await post('deleteSlip', { id: sRow.rowId });
+            pushedAny = true;
           } catch (delErr) {
             // Ignore NOT_FOUND (slip was never uploaded or already deleted remotely)
             if (!(delErr instanceof ApiError && delErr.code === 'NOT_FOUND')) {
@@ -334,6 +362,19 @@ async function runSyncOnce(): Promise<SyncRunResult> {
             await deleteOutboxSeqs([sRow.seq]);
           }
         }
+      }
+
+      // Clear stored dataVersion on any push success so a stale version can never hide data
+      if (pushedAny && isStoreUnlocked()) {
+        await applyPulledData({
+          entriesToPut: [],
+          categoriesToReplace: null,
+          recurringToReplace: null,
+          metaUpdates: [
+            { key: 'dataVersion', value: '' },
+            { key: 'dataVersionAt', value: '' },
+          ],
+        });
       }
     }
 
@@ -348,16 +389,79 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       : computeOverlapSince(getMeta('lastServerTime') ?? '');
     const slipsSince = computeOverlapSince(getMeta('lastSlipsServerTime') ?? '');
 
+    // Determine whether we can send `knownVersion` for the v9 short-circuit:
+    // Never send when: outbox pushed in this run, manual refresh, schema resync,
+    // app was closed > 10 min (lastSyncedAt > 10m), or stored dataVersion is > 10m old.
+    const nowMs = Date.now();
+    const storedDataVersion = (getMeta('dataVersion') ?? '').trim();
+    const storedDataVersionAtMs = Date.parse(getMeta('dataVersionAt') ?? '');
+    const storedLastSyncedAtMs = Date.parse(getMeta('lastSyncedAt') ?? '');
+    const canSendKnownVersion =
+      !pushedAny &&
+      !options?.manual &&
+      !needsSchemaResync &&
+      storedDataVersion.length > 0 &&
+      Number.isFinite(storedDataVersionAtMs) &&
+      nowMs - storedDataVersionAtMs <= DATA_VERSION_MAX_AGE_MS &&
+      Number.isFinite(storedLastSyncedAtMs) &&
+      nowMs - storedLastSyncedAtMs <= DATA_VERSION_MAX_AGE_MS;
+
     const pullRes = await post('pull', {
       ...(since ? { since } : {}),
       includeSlips: true,
       ...(slipsSince ? { slipsSince } : {}),
+      ...(canSendKnownVersion ? { knownVersion: storedDataVersion } : {}),
     });
 
     // Guard against user locking while network request was in flight
     if (!isStoreUnlocked()) {
       emit({ isSyncing: false });
       return { ok: false, skipped: 'not_configured' };
+    }
+
+    // 2b. Fast short-circuit when backend v9 confirms nothing changed
+    if (pullRes.data.unchanged === true) {
+      const unchangedMeta: MetaRecord[] = [
+        { key: 'lastSyncedAt', value: new Date().toISOString() },
+      ];
+      if (typeof pullRes.data.dataVersion === 'string' && pullRes.data.dataVersion.trim()) {
+        unchangedMeta.push({ key: 'dataVersion', value: pullRes.data.dataVersion.trim() });
+      }
+      await applyPulledData({
+        entriesToPut: [],
+        categoriesToReplace: null,
+        recurringToReplace: null,
+        metaUpdates: unchangedMeta,
+      });
+
+      lastSyncSuccessAt = Date.now();
+      if (import.meta.env.DEV) {
+        // eslint-disable-next-line no-console
+        console.debug(`[sync] total ${Math.round(performance.now() - syncStartedAt)}ms (unchanged)`);
+      }
+
+      emit({
+        isSyncing: false,
+        lastError: null,
+        lastErrorKind: null,
+        consecutiveFailures: 0,
+        nextRetryAt: null,
+      });
+
+      for (const listener of syncSuccessListeners) {
+        try {
+          listener();
+        } catch {
+          // Never break sync return on subscriber error
+        }
+      }
+
+      return {
+        ok: true,
+        pushedCount,
+        pulledEntries: 0,
+        unchanged: true,
+      };
     }
 
     // 3. Merge pulled records atomically, keeping newer updatedAt for entries
@@ -420,10 +524,15 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       recurringToReplace = Array.from(merged.values());
     }
 
+    const nowIso = new Date().toISOString();
     const metaUpdates: MetaRecord[] = [
       { key: 'lastServerTime', value: pullRes.serverTime },
-      { key: 'lastSyncedAt', value: new Date().toISOString() },
+      { key: 'lastSyncedAt', value: nowIso },
     ];
+    if (typeof pullRes.data.dataVersion === 'string' && pullRes.data.dataVersion.trim()) {
+      metaUpdates.push({ key: 'dataVersion', value: pullRes.data.dataVersion.trim() });
+      metaUpdates.push({ key: 'dataVersionAt', value: nowIso });
+    }
     if (needsSchemaResync) {
       metaUpdates.push({ key: 'syncSchemaVersion', value: String(SYNC_SCHEMA_VERSION) });
     }
@@ -461,6 +570,7 @@ async function runSyncOnce(): Promise<SyncRunResult> {
     emit({
       isSyncing: false,
       lastError: null,
+      lastErrorKind: null,
       consecutiveFailures: 0,
       nextRetryAt: null,
     });
@@ -479,6 +589,8 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       pulledEntries: incomingEntries.length,
     };
   } catch (err) {
+    const isTimeout = err instanceof ApiError && (err.isTimeout || err.code === 'TIMEOUT');
+    const errorKind: SyncErrorKind = isTimeout ? 'timeout' : 'error';
     const message =
       err instanceof ApiError
         ? err.message
@@ -487,12 +599,13 @@ async function runSyncOnce(): Promise<SyncRunResult> {
           : 'Sync failed';
 
     const failures = snapshot.consecutiveFailures + 1;
-    const delayMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1));
+    const delayMs = computeBackoffDelayMs(failures);
     const nextRetryAt = isOnline() ? Date.now() + delayMs : null;
 
     emit({
       isSyncing: false,
       lastError: message,
+      lastErrorKind: errorKind,
       consecutiveFailures: failures,
       nextRetryAt,
     });
@@ -501,35 +614,44 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       clearRetryTimer();
       retryTimerId = window.setTimeout(() => {
         retryTimerId = null;
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        if (
+          !inFlightPromise &&
+          (typeof document === 'undefined' || document.visibilityState === 'visible')
+        ) {
           void sync();
         }
       }, delayMs);
     }
 
-    return { ok: false, error: message };
+    return { ok: false, error: message, errorKind };
   }
 }
 
-export function sync(): Promise<SyncRunResult> {
+export function sync(options?: SyncOptions): Promise<SyncRunResult> {
   if (inFlightPromise) {
-    rerunRequested = true;
+    // Only coalesce a follow-up when local outbox writes arrived or manual refresh requested;
+    // never pile up duplicate requests behind a slow/timed-out pull.
+    if (options?.manual || (isStoreUnlocked() && getAllOutbox().length > 0)) {
+      rerunRequested = true;
+      if (options?.manual) rerunManual = true;
+    }
     return inFlightPromise;
   }
 
-  inFlightPromise = runSyncOnce().finally(() => {
+  inFlightPromise = runSyncOnce(options).finally(() => {
     inFlightPromise = null;
+    const shouldRerun = rerunRequested;
+    const nextManual = rerunManual;
+    rerunRequested = false;
+    rerunManual = false;
     if (
-      rerunRequested &&
+      shouldRerun &&
       snapshot.lastError === null &&
       isOnline() &&
       isStoreUnlocked() &&
       getRuntimeCredentials()
     ) {
-      rerunRequested = false;
-      void sync();
-    } else {
-      rerunRequested = false;
+      void sync(nextManual ? { manual: true } : undefined);
     }
   });
 
