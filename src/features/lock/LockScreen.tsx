@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Fingerprint, Lock, RotateCcw, WifiOff } from 'lucide-react';
 import { BrandMark, Button, cn } from '@/components/ui';
-import { api, ApiError } from '@/lib/api';
+import { ApiError, hasRecentKeyedCall, warmFireAndForget } from '@/lib/api';
 import type { UnlockOptions } from './LockContext';
 import { PinPad } from './PinPad';
 
@@ -13,10 +13,11 @@ let lastWarmSentAt = 0;
 
 function fireWarmIfNeeded(): void {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (hasRecentKeyedCall()) return;
   const now = Date.now();
   if (now - lastWarmSentAt < WARM_DEBOUNCE_MS) return;
   lastWarmSentAt = now;
-  void api.warm().catch(() => undefined);
+  warmFireAndForget();
 }
 
 function hasStoredBiometricV2(): boolean {

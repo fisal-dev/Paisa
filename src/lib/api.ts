@@ -17,6 +17,7 @@ import type {
   ListSlipsResult,
   PingData,
   PullData,
+  PullPayload,
   RegisterDeviceData,
   RegisterDevicePayload,
   RevokeDeviceData,
@@ -32,6 +33,7 @@ import type {
 
 export const API_TIMEOUT_MS = 15_000;
 export const SLIP_TRANSFER_TIMEOUT_MS = 60_000;
+export const WARM_SKIP_AFTER_KEYED_MS = 5 * 60 * 1000; // Skip warm if a keyed call succeeded within 5 min
 
 export interface ApiCredentials {
   apiUrl: string;
@@ -40,6 +42,15 @@ export interface ApiCredentials {
 
 // Decrypted credentials live ONLY in memory while unlocked and are wiped on lock.
 let runtimeCredentials: ApiCredentials | null = null;
+let lastKeyedSuccessAt = 0;
+
+export function hasRecentKeyedCall(): boolean {
+  return lastKeyedSuccessAt > 0 && Date.now() - lastKeyedSuccessAt < WARM_SKIP_AFTER_KEYED_MS;
+}
+
+export function resetApiWarmState(): void {
+  lastKeyedSuccessAt = 0;
+}
 
 export function setRuntimeCredentials(creds: ApiCredentials): void {
   runtimeCredentials = {
@@ -130,6 +141,7 @@ export async function post<TAction extends ApiAction>(
       ? SLIP_TRANSFER_TIMEOUT_MS
       : API_TIMEOUT_MS;
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = import.meta.env.DEV ? performance.now() : 0;
 
   let response: Response;
   try {
@@ -146,6 +158,10 @@ export async function post<TAction extends ApiAction>(
       signal: controller.signal,
     });
   } catch (err) {
+    if (import.meta.env.DEV) {
+      // eslint-disable-next-line no-console
+      console.debug(`[api] ${action} ${Math.round(performance.now() - startedAt)}ms (err)`);
+    }
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError('Request timed out after 15 seconds.', {
         isTimeout: true,
@@ -160,6 +176,10 @@ export async function post<TAction extends ApiAction>(
   }
 
   if (!response.ok) {
+    if (import.meta.env.DEV) {
+      // eslint-disable-next-line no-console
+      console.debug(`[api] ${action} ${Math.round(performance.now() - startedAt)}ms (http ${response.status})`);
+    }
     throw new ApiError(`HTTP ${response.status}: ${response.statusText || 'Request failed'}`, {
       code: `HTTP_${response.status}`,
     });
@@ -172,6 +192,11 @@ export async function post<TAction extends ApiAction>(
     throw new ApiError('Invalid response from server. Verify the Web App deployment URL.', {
       code: 'INVALID_RESPONSE',
     });
+  }
+
+  if (import.meta.env.DEV) {
+    // eslint-disable-next-line no-console
+    console.debug(`[api] ${action} ${Math.round(performance.now() - startedAt)}ms`);
   }
 
   if (!parsed || typeof parsed !== 'object' || !('ok' in parsed)) {
@@ -188,11 +213,28 @@ export async function post<TAction extends ApiAction>(
     });
   }
 
+  if (!isUnkeyed) {
+    lastKeyedSuccessAt = Date.now();
+  }
+
   return { data: parsed.data, serverTime: parsed.serverTime };
+}
+
+/**
+ * Fire-and-forget warm ping. Never awaited before a pull/push, and skipped if
+ * any keyed API call succeeded in the last 5 minutes.
+ */
+export function warmFireAndForget(apiUrl?: string): void {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (hasRecentKeyedCall()) return;
+  void post('warm', {}, apiUrl ? { apiUrl, apiKey: '' } : undefined).catch(() => undefined);
 }
 
 export const api = {
   warm(apiUrl?: string): Promise<{ data: Record<string, never>; serverTime: string }> {
+    if (hasRecentKeyedCall()) {
+      return Promise.resolve({ data: {}, serverTime: new Date().toISOString() });
+    }
     return post('warm', {}, apiUrl ? { apiUrl, apiKey: '' } : undefined);
   },
 
@@ -237,10 +279,14 @@ export const api = {
   },
 
   pull(
-    since?: string,
+    sinceOrPayload?: string | PullPayload,
     credentials?: ApiCredentials
   ): Promise<{ data: PullData; serverTime: string }> {
-    return post('pull', since ? { since } : {}, credentials);
+    const payload: PullPayload =
+      typeof sinceOrPayload === 'string'
+        ? { since: sinceOrPayload }
+        : (sinceOrPayload ?? {});
+    return post('pull', payload, credentials);
   },
 
   batchUpsert(

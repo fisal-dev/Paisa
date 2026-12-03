@@ -252,6 +252,7 @@ function setupKey(plainKey) {
     if (!existing.salaryCountsIn) existing.salaryCountsIn = 'credited-month';
     writeSettingsMap_(sheet, existing);
   });
+  CacheService.getScriptCache().remove(API_KEY_HASH_CACHE_KEY);
 
   Logger.log('Settings!apiKeyHash saved successfully (SHA-256 length: ' + hash.length + ').');
   return { ok: true };
@@ -349,11 +350,22 @@ function handlePull_(ss, payload) {
     normalizeRecurringRow_
   );
 
-  return {
+  const result = {
     entries: entries,
     categories: categories,
     recurring: recurring,
   };
+
+  // Speed: let one pull carry the slips too (one round trip instead of two).
+  if (payload && payload.includeSlips === true) {
+    const slipsSince =
+      typeof payload.slipsSince === 'string' && payload.slipsSince.trim() !== ''
+        ? payload.slipsSince.trim()
+        : '';
+    result.slips = handleListSlips_(ss, { since: slipsSince }).slips;
+  }
+
+  return result;
 }
 
 function handleBatchUpsert_(ss, payload, serverTime) {
@@ -852,8 +864,7 @@ function handleRevokeDevice_(payload, serverTime) {
  * ========================================================================== */
 
 function authenticate_(ss, key) {
-  const settings = readSettingsMap_(ss.getSheetByName('Settings'));
-  const expectedHash = String(settings.apiKeyHash || '').trim().toLowerCase();
+  const expectedHash = getApiKeyHash_(ss);
 
   if (!expectedHash) {
     return { ok: false, error: 'NOT_CONFIGURED' };
@@ -933,11 +944,31 @@ function constantTimeEquals_(a, b) {
  * Sheet Read / Write Helpers (Whole-Range Only)
  * ========================================================================== */
 
+const SCHEMA_OK_CACHE_KEY = 'schemaOk:v6';
+const SCHEMA_OK_CACHE_SECONDS = 3600;
+const API_KEY_HASH_CACHE_KEY = 'apiKeyHash';
+const API_KEY_HASH_CACHE_SECONDS = 600;
+
 function ensureAllSheets_(ss) {
+  // Speed: once every tab/header has been verified, skip the ~10 Sheets reads
+  // for the next hour (a cache miss simply re-runs the full check).
+  const cache = CacheService.getScriptCache();
+  if (cache.get(SCHEMA_OK_CACHE_KEY)) return;
   const names = Object.keys(SCHEMAS);
   for (let i = 0; i < names.length; i++) {
     ensureSheet_(ss, names[i]);
   }
+  cache.put(SCHEMA_OK_CACHE_KEY, '1', SCHEMA_OK_CACHE_SECONDS);
+}
+
+function getApiKeyHash_(ss) {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(API_KEY_HASH_CACHE_KEY);
+  if (hit) return hit;
+  const settings = readSettingsMap_(ss.getSheetByName('Settings'));
+  const hash = String(settings.apiKeyHash || '').trim().toLowerCase();
+  if (hash) cache.put(API_KEY_HASH_CACHE_KEY, hash, API_KEY_HASH_CACHE_SECONDS);
+  return hash;
 }
 
 function ensureSheet_(ss, name) {

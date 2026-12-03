@@ -59,6 +59,15 @@ const listeners = new Set<SyncListener>();
 let inFlightPromise: Promise<SyncRunResult> | null = null;
 let rerunRequested = false;
 let retryTimerId: number | null = null;
+let lastSyncSuccessAt = 0;
+
+export function isSyncInFlight(): boolean {
+  return inFlightPromise !== null;
+}
+
+export function getLastSyncSuccessAt(): number {
+  return lastSyncSuccessAt;
+}
 
 function emit(patch: Partial<SyncEngineSnapshot>): void {
   snapshot = { ...snapshot, ...patch };
@@ -88,6 +97,7 @@ export function clearRetryTimer(): void {
 export function resetSyncEngineState(): void {
   clearRetryTimer();
   rerunRequested = false;
+  lastSyncSuccessAt = 0;
   emit({
     isSyncing: false,
     lastError: null,
@@ -110,6 +120,63 @@ function isOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
+function computeOverlapSince(rawCursor: string): string | undefined {
+  const trimmed = rawCursor.trim();
+  if (!trimmed) return undefined;
+  const parsedMs = Date.parse(trimmed);
+  return Number.isFinite(parsedMs)
+    ? new Date(Math.max(0, parsedMs - PULL_OVERLAP_MS)).toISOString()
+    : trimmed;
+}
+
+/**
+ * Shared slip merge logic used by both single-request `pull` (`includeSlips: true`)
+ * and the `listSlips` fallback for older backends.
+ */
+async function mergePulledSlips(
+  pulledSlips: readonly Slip[],
+  serverTime: string
+): Promise<void> {
+  if (!isStoreUnlocked()) return;
+
+  const pendingSlipIds = new Set(
+    getAllOutbox()
+      .filter(
+        (r) =>
+          r.table === 'slipUpload' ||
+          r.table === 'slipUpdate' ||
+          r.table === 'slipDelete'
+      )
+      .map((r) => r.rowId)
+  );
+
+  const incomingSlips: Slip[] = [];
+  for (const s of pulledSlips) {
+    if (!s || !s.id) continue;
+    const existing = getSlipById(s.id);
+    if (
+      pendingSlipIds.has(s.id) &&
+      existing?.updatedAt &&
+      (!s.updatedAt || compareIso(s.updatedAt, existing.updatedAt) <= 0)
+    ) {
+      continue;
+    }
+    if (
+      !existing ||
+      !existing.updatedAt ||
+      !s.updatedAt ||
+      compareIso(s.updatedAt, existing.updatedAt) >= 0
+    ) {
+      incomingSlips.push(s);
+    }
+  }
+
+  await applyPulledSlips({
+    slipsToPut: incomingSlips,
+    metaUpdates: [{ key: 'lastSlipsServerTime', value: serverTime }],
+  });
+}
+
 async function runSyncOnce(): Promise<SyncRunResult> {
   if (!isStoreUnlocked() || !getRuntimeCredentials()) {
     return { ok: false, skipped: 'not_configured' };
@@ -121,134 +188,139 @@ async function runSyncOnce(): Promise<SyncRunResult> {
 
   clearRetryTimer();
   emit({ isSyncing: true, nextRetryAt: null });
+  const syncStartedAt = import.meta.env.DEV ? performance.now() : 0;
 
   try {
-    // 1. Snapshot and push all current outbox rows in one batchUpsert
+    // 1. Skip the push step entirely when the outbox is empty
     const outboxRows = getAllOutbox();
-    const sentSeqs: number[] = [];
-    const entryIdSet = new Set<string>();
-    const categoryRenameMap = new Map<string, string | undefined>();
-    const recurringIdSet = new Set<string>();
-    const slipOutboxRows: typeof outboxRows = [];
+    let pushedCount = 0;
 
-    for (const row of outboxRows) {
-      if (
-        row.table === 'slipUpload' ||
-        row.table === 'slipUpdate' ||
-        row.table === 'slipDelete'
-      ) {
-        slipOutboxRows.push(row);
-        continue;
-      }
-      if (typeof row.seq === 'number') {
-        sentSeqs.push(row.seq);
-      }
-      if (row.table === 'entries') {
-        entryIdSet.add(row.rowId);
-      } else if (row.table === 'categories') {
-        if (!categoryRenameMap.has(row.rowId) || row.prevName) {
-          categoryRenameMap.set(row.rowId, row.prevName);
-        }
-      } else if (row.table === 'recurring') {
-        recurringIdSet.add(row.rowId);
-      }
-    }
+    if (outboxRows.length > 0) {
+      const sentSeqs: number[] = [];
+      const entryIdSet = new Set<string>();
+      const categoryRenameMap = new Map<string, string | undefined>();
+      const recurringIdSet = new Set<string>();
+      const slipOutboxRows: typeof outboxRows = [];
 
-    const entriesToPush: Entry[] = [];
-    for (const id of entryIdSet) {
-      const item = getEntryById(id);
-      if (item !== undefined) entriesToPush.push(item);
-    }
-
-    const categoriesToPush: CategoryUpsertInput[] = [];
-    for (const [name, prevName] of categoryRenameMap) {
-      const cat = getCategoryByName(name);
-      if (!cat) continue;
-      categoriesToPush.push(prevName ? { ...cat, prevName } : cat);
-    }
-
-    const recurringToPush: RecurringRule[] = [];
-    for (const id of recurringIdSet) {
-      const item = getRecurringById(id);
-      if (item !== undefined) recurringToPush.push(item);
-    }
-
-    const pushedCount =
-      entriesToPush.length + categoriesToPush.length + recurringToPush.length;
-
-    if (pushedCount > 0) {
-      await post('batchUpsert', {
-        entries: entriesToPush,
-        categories: categoriesToPush,
-        recurring: recurringToPush,
-      });
-    }
-
-    if (!isStoreUnlocked()) {
-      emit({ isSyncing: false });
-      return { ok: false, skipped: 'not_configured' };
-    }
-
-    if (sentSeqs.length > 0) {
-      await deleteOutboxSeqs(sentSeqs);
-    }
-
-    // 1b. Flush slip outbox items one by one (uploadSlip, updateSlip, deleteSlip)
-    for (const sRow of slipOutboxRows) {
-      if (!isStoreUnlocked()) break;
-      const slip = getSlipById(sRow.rowId);
-
-      if (sRow.table === 'slipUpload') {
-        if (!slip || slip.deleted) {
-          if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+      for (const row of outboxRows) {
+        if (
+          row.table === 'slipUpload' ||
+          row.table === 'slipUpdate' ||
+          row.table === 'slipDelete'
+        ) {
+          slipOutboxRows.push(row);
           continue;
         }
-        const rawBytes = await readSlipBytesLocal(slip.id);
-        if (!rawBytes) {
-          if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
-          continue;
+        if (typeof row.seq === 'number') {
+          sentSeqs.push(row.seq);
         }
-        const uploadRes = await post('uploadSlip', {
-          id: slip.id,
-          month: slip.month,
-          fileName: slip.fileName,
-          size: slip.size,
-          sha256: slip.sha256,
-          source: slip.source,
-          receivedAt: slip.receivedAt,
-          dataBase64: bytesToBase64(new Uint8Array(rawBytes)),
-        });
-        if (isStoreUnlocked()) {
-          await applyPulledSlips({
-            slipsToPut: [uploadRes.data.slip],
-            metaUpdates: [],
-          });
-          if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
-        }
-      } else if (sRow.table === 'slipUpdate') {
-        if (!slip || slip.deleted) {
-          if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
-          continue;
-        }
-        const updRes = await post('updateSlip', { id: slip.id, month: slip.month });
-        if (isStoreUnlocked()) {
-          await applyPulledSlips({
-            slipsToPut: [updRes.data.slip],
-            metaUpdates: [],
-          });
-          if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
-        }
-      } else if (sRow.table === 'slipDelete') {
-        try {
-          await post('deleteSlip', { id: sRow.rowId });
-        } catch (delErr) {
-          // Ignore NOT_FOUND (slip was never uploaded or already deleted remotely)
-          if (!(delErr instanceof ApiError && delErr.code === 'NOT_FOUND')) {
-            throw delErr;
+        if (row.table === 'entries') {
+          entryIdSet.add(row.rowId);
+        } else if (row.table === 'categories') {
+          if (!categoryRenameMap.has(row.rowId) || row.prevName) {
+            categoryRenameMap.set(row.rowId, row.prevName);
           }
+        } else if (row.table === 'recurring') {
+          recurringIdSet.add(row.rowId);
         }
-        if (isStoreUnlocked() && typeof sRow.seq === 'number') {
-          await deleteOutboxSeqs([sRow.seq]);
+      }
+
+      const entriesToPush: Entry[] = [];
+      for (const id of entryIdSet) {
+        const item = getEntryById(id);
+        if (item !== undefined) entriesToPush.push(item);
+      }
+
+      const categoriesToPush: CategoryUpsertInput[] = [];
+      for (const [name, prevName] of categoryRenameMap) {
+        const cat = getCategoryByName(name);
+        if (!cat) continue;
+        categoriesToPush.push(prevName ? { ...cat, prevName } : cat);
+      }
+
+      const recurringToPush: RecurringRule[] = [];
+      for (const id of recurringIdSet) {
+        const item = getRecurringById(id);
+        if (item !== undefined) recurringToPush.push(item);
+      }
+
+      pushedCount =
+        entriesToPush.length + categoriesToPush.length + recurringToPush.length;
+
+      if (pushedCount > 0) {
+        await post('batchUpsert', {
+          entries: entriesToPush,
+          categories: categoriesToPush,
+          recurring: recurringToPush,
+        });
+      }
+
+      if (!isStoreUnlocked()) {
+        emit({ isSyncing: false });
+        return { ok: false, skipped: 'not_configured' };
+      }
+
+      if (sentSeqs.length > 0) {
+        await deleteOutboxSeqs(sentSeqs);
+      }
+
+      // 1b. Flush slip outbox items one by one (uploadSlip, updateSlip, deleteSlip)
+      for (const sRow of slipOutboxRows) {
+        if (!isStoreUnlocked()) break;
+        const slip = getSlipById(sRow.rowId);
+
+        if (sRow.table === 'slipUpload') {
+          if (!slip || slip.deleted) {
+            if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+            continue;
+          }
+          const rawBytes = await readSlipBytesLocal(slip.id);
+          if (!rawBytes) {
+            if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+            continue;
+          }
+          const uploadRes = await post('uploadSlip', {
+            id: slip.id,
+            month: slip.month,
+            fileName: slip.fileName,
+            size: slip.size,
+            sha256: slip.sha256,
+            source: slip.source,
+            receivedAt: slip.receivedAt,
+            dataBase64: bytesToBase64(new Uint8Array(rawBytes)),
+          });
+          if (isStoreUnlocked()) {
+            await applyPulledSlips({
+              slipsToPut: [uploadRes.data.slip],
+              metaUpdates: [],
+            });
+            if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+          }
+        } else if (sRow.table === 'slipUpdate') {
+          if (!slip || slip.deleted) {
+            if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+            continue;
+          }
+          const updRes = await post('updateSlip', { id: slip.id, month: slip.month });
+          if (isStoreUnlocked()) {
+            await applyPulledSlips({
+              slipsToPut: [updRes.data.slip],
+              metaUpdates: [],
+            });
+            if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
+          }
+        } else if (sRow.table === 'slipDelete') {
+          try {
+            await post('deleteSlip', { id: sRow.rowId });
+          } catch (delErr) {
+            // Ignore NOT_FOUND (slip was never uploaded or already deleted remotely)
+            if (!(delErr instanceof ApiError && delErr.code === 'NOT_FOUND')) {
+              throw delErr;
+            }
+          }
+          if (isStoreUnlocked() && typeof sRow.seq === 'number') {
+            await deleteOutboxSeqs([sRow.seq]);
+          }
         }
       }
     }
@@ -258,16 +330,17 @@ async function runSyncOnce(): Promise<SyncRunResult> {
     const needsSchemaResync =
       !Number.isFinite(currentSchema) || currentSchema < SYNC_SCHEMA_VERSION;
 
-    // Pull server updates with a 5-minute overlap window (idempotent LWW merge)
-    const rawLastServerTime = needsSchemaResync ? '' : (getMeta('lastServerTime')?.trim() || '');
-    let since: string | undefined;
-    if (rawLastServerTime) {
-      const parsedMs = Date.parse(rawLastServerTime);
-      since = Number.isFinite(parsedMs)
-        ? new Date(Math.max(0, parsedMs - PULL_OVERLAP_MS)).toISOString()
-        : rawLastServerTime;
-    }
-    const pullRes = await post('pull', since ? { since } : {});
+    // Pull entries/categories/recurring + slips in ONE round trip (with 5-min overlap)
+    const since = needsSchemaResync
+      ? undefined
+      : computeOverlapSince(getMeta('lastServerTime') ?? '');
+    const slipsSince = computeOverlapSince(getMeta('lastSlipsServerTime') ?? '');
+
+    const pullRes = await post('pull', {
+      ...(since ? { since } : {}),
+      includeSlips: true,
+      ...(slipsSince ? { slipsSince } : {}),
+    });
 
     // Guard against user locking while network request was in flight
     if (!isStoreUnlocked()) {
@@ -350,60 +423,27 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       metaUpdates,
     });
 
-    // 4. Pull salary slips metadata using its own cursor (`lastSlipsServerTime`)
+    // 4. Merge slips from pull response, or fall back to listSlips on older backends
     if (isStoreUnlocked()) {
-      const rawSlipsCursor = getMeta('lastSlipsServerTime')?.trim() || '';
-      let slipsSince: string | undefined;
-      if (rawSlipsCursor) {
-        const parsedMs = Date.parse(rawSlipsCursor);
-        slipsSince = Number.isFinite(parsedMs)
-          ? new Date(Math.max(0, parsedMs - PULL_OVERLAP_MS)).toISOString()
-          : rawSlipsCursor;
-      }
-      try {
-        const slipsRes = await post('listSlips', slipsSince ? { since: slipsSince } : {});
-        if (isStoreUnlocked()) {
-          const pendingSlipIds = new Set(
-            getAllOutbox()
-              .filter(
-                (r) =>
-                  r.table === 'slipUpload' ||
-                  r.table === 'slipUpdate' ||
-                  r.table === 'slipDelete'
-              )
-              .map((r) => r.rowId)
-          );
-          const incomingSlips: Slip[] = [];
-          for (const s of slipsRes.data.slips ?? []) {
-            if (!s || !s.id) continue;
-            const existing = getSlipById(s.id);
-            if (
-              pendingSlipIds.has(s.id) &&
-              existing?.updatedAt &&
-              (!s.updatedAt || compareIso(s.updatedAt, existing.updatedAt) <= 0)
-            ) {
-              continue;
-            }
-            if (
-              !existing ||
-              !existing.updatedAt ||
-              !s.updatedAt ||
-              compareIso(s.updatedAt, existing.updatedAt) >= 0
-            ) {
-              incomingSlips.push(s);
-            }
+      if (Array.isArray(pullRes.data.slips)) {
+        await mergePulledSlips(pullRes.data.slips, pullRes.serverTime);
+      } else {
+        try {
+          const slipsRes = await post('listSlips', slipsSince ? { since: slipsSince } : {});
+          await mergePulledSlips(slipsRes.data.slips ?? [], slipsRes.serverTime);
+        } catch (slipErr) {
+          // Older backend deployment without listSlips shouldn't break entries sync
+          if (!(slipErr instanceof ApiError && slipErr.code === 'UNKNOWN_ACTION')) {
+            throw slipErr;
           }
-          await applyPulledSlips({
-            slipsToPut: incomingSlips,
-            metaUpdates: [{ key: 'lastSlipsServerTime', value: slipsRes.serverTime }],
-          });
-        }
-      } catch (slipErr) {
-        // Older backend deployment without listSlips shouldn't break entries sync
-        if (!(slipErr instanceof ApiError && slipErr.code === 'UNKNOWN_ACTION')) {
-          throw slipErr;
         }
       }
+    }
+
+    lastSyncSuccessAt = Date.now();
+    if (import.meta.env.DEV) {
+      // eslint-disable-next-line no-console
+      console.debug(`[sync] total ${Math.round(performance.now() - syncStartedAt)}ms`);
     }
 
     emit({

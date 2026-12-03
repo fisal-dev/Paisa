@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   HardDrive,
+  Loader2,
   Mail,
   MoreVertical,
   Plus,
@@ -96,7 +97,16 @@ export function SlipsPage() {
   const [pendingQueue, setPendingQueue] = useState<PendingSlipItem[]>([]);
   const [savingQueue, setSavingQueue] = useState(false);
   const [checkingEmail, setCheckingEmail] = useState(false);
-  const [busySlipId, setBusySlipId] = useState<string | null>(null);
+  const [busySlipIds, setBusySlipIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const markSlipBusy = useCallback((id: string, busy: boolean) => {
+    setBusySlipIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   const [menuSlip, setMenuSlip] = useState<Slip | null>(null);
   const [editMonthSlip, setEditMonthSlip] = useState<Slip | null>(null);
@@ -335,8 +345,8 @@ export function SlipsPage() {
   }, []);
 
   const handleDownloadSlip = async (slip: Slip) => {
-    if (busySlipId) return;
-    setBusySlipId(slip.id);
+    if (busySlipIds.has(slip.id)) return;
+    markSlipBusy(slip.id, true);
     try {
       const buf = await getVerifiedSlipBytes(slip);
       const url = createTrackedSlipBlobUrl(buf);
@@ -357,14 +367,14 @@ export function SlipsPage() {
           : 'Could not download slip.';
       showToast(msg);
     } finally {
-      setBusySlipId(null);
+      markSlipBusy(slip.id, false);
     }
   };
 
   const handleOpenSlip = async (slip: Slip) => {
     setMenuSlip(null);
-    if (busySlipId) return;
-    setBusySlipId(slip.id);
+    if (busySlipIds.has(slip.id)) return;
+    markSlipBusy(slip.id, true);
     try {
       const buf = await getVerifiedSlipBytes(slip);
       const url = createTrackedSlipBlobUrl(buf);
@@ -379,14 +389,14 @@ export function SlipsPage() {
           : 'Could not open slip.';
       showToast(msg);
     } finally {
-      setBusySlipId(null);
+      markSlipBusy(slip.id, false);
     }
   };
 
   const handleToggleOffline = async (slip: Slip) => {
     setMenuSlip(null);
-    if (busySlipId) return;
-    setBusySlipId(slip.id);
+    if (busySlipIds.has(slip.id)) return;
+    markSlipBusy(slip.id, true);
     try {
       if (cachedIds.has(slip.id)) {
         await evictSlipBytesLocal(slip.id);
@@ -402,7 +412,7 @@ export function SlipsPage() {
           : 'Could not update offline copy.';
       showToast(msg);
     } finally {
-      setBusySlipId(null);
+      markSlipBusy(slip.id, false);
     }
   };
 
@@ -612,7 +622,7 @@ export function SlipsPage() {
               <Card padded={false} className="divide-y divide-border-subtle overflow-hidden">
                 {yearSlips.map((slip) => {
                   const isCached = cachedIds.has(slip.id);
-                  const isBusy = busySlipId === slip.id;
+                  const isBusy = busySlipIds.has(slip.id);
 
                   return (
                     <div
@@ -666,12 +676,25 @@ export function SlipsPage() {
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-busy={isBusy}
                           data-testid={`slip-download-${slip.id}`}
                           onClick={() => void handleDownloadSlip(slip)}
-                          aria-label={`Download ${formatMonthYear(slip.month)} slip`}
+                          aria-label={
+                            isBusy
+                              ? `Downloading ${formatMonthYear(slip.month)} slip`
+                              : `Download ${formatMonthYear(slip.month)} slip`
+                          }
                           className="flex h-11 w-11 items-center justify-center rounded-xl text-brand paisa-hover-muted paisa-press cursor-pointer disabled:opacity-50"
                         >
-                          <Download className="h-4.5 w-4.5" aria-hidden="true" />
+                          {isBusy ? (
+                            <Loader2
+                              data-testid={`slip-download-spinner-${slip.id}`}
+                              className="h-4.5 w-4.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Download className="h-4.5 w-4.5" aria-hidden="true" />
+                          )}
                         </button>
 
                         <button

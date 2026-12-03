@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { BrandMark, Button, Card } from '@/components/ui';
 import { SyncBadge } from '@/features/sync/SyncBadge';
-import { sync } from '@/features/sync/syncEngine';
 import { api, ApiError, type ApiCredentials } from '@/lib/api';
 import { getActiveDataKey } from '@/lib/db';
 import { setupEncryptedDevice } from './authFlow';
@@ -146,8 +145,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
     setSaving(true);
     try {
       await setupEncryptedDevice(verifiedCreds, pin, verifiedWeakKey);
-      // Pull initial data right after registering device
-      await sync().catch(() => undefined);
+      // Never block setup UI on a network pull; SyncContext runs one sync on unlock.
       const canBiometric = await isPlatformBiometricAvailable();
       if (canBiometric) {
         setBiometricError(null);

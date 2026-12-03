@@ -142,12 +142,15 @@ export interface PingData {
 
 export interface PullPayload {
   since?: string;
+  includeSlips?: boolean;
+  slipsSince?: string;
 }
 
 export interface PullData {
   entries: Entry[];
   categories: Category[];
   recurring: RecurringRule[];
+  slips?: Slip[];
 }
 
 export type CategoryUpsertInput = Category & { prevName?: string };
