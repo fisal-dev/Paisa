@@ -95,7 +95,7 @@ function AppShell() {
     <div className="min-h-[100dvh] w-full bg-canvas">
       {/* Centered 480px mobile-first column */}
       <div
-        className="relative mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-app sm:border-x sm:border-border-subtle"
+        className="paisa-app-shell relative mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-app sm:border-x sm:border-border-subtle"
         style={{ boxShadow: 'var(--shadow-shell)' }}
       >
         {/* Solid Opaque Top Header — never animates */}

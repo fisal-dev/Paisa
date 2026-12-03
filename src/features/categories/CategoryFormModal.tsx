@@ -8,6 +8,7 @@ import {
 } from '@/lib/categoryColors';
 import { saveCategoryLocal } from '@/lib/db';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import type { Category, EntryType } from '@/lib/types';
 
 interface CategoryFormModalProps {
@@ -23,6 +24,7 @@ interface CategoryFormModalProps {
 
 export function CategoryFormModal(props: CategoryFormModalProps) {
   const { mounted, visible, animating } = usePresence(props.open, 196);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   const formKey = props.editingCategory
     ? `${props.editingCategory.type}:${props.editingCategory.name}`

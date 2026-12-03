@@ -41,6 +41,20 @@ registerRoute(
   })
 );
 
+// Cache lazy-loaded in-app PDF viewer (pdf.js + worker + modal chunk) on first open for offline use
+registerRoute(
+  /\/assets\/(?:pdfjs|PdfViewerModal|pdf\.worker).*\.m?js$/,
+  new CacheFirst({
+    cacheName: 'paisa-pdf-viewer-v1',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 6,
+        maxAgeSeconds: 60 * 60 * 24 * 365,
+      }),
+    ],
+  })
+);
+
 /**
  * Handles Android Web Share Target (`POST /share-target` multipart/form-data).
  * Saves received PDF file(s) into temporary Cache Storage (`paisa-share-tmp-v1`)

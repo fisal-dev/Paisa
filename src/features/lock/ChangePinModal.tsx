@@ -3,6 +3,7 @@ import { CheckCircle2, X } from 'lucide-react';
 import { Button, cn, Portal } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import { commitChangeDevicePin, OfflineAuthError, verifyCurrentPinOnline } from './authFlow';
 import { PinPad } from './PinPad';
 
@@ -16,6 +17,7 @@ type ChangeStep = 'current' | 'new' | 'confirm' | 'done';
 
 export function ChangePinModal(props: ChangePinModalProps) {
   const { mounted, visible, animating } = usePresence(props.open, 196);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   return (
     <ChangePinModalContent {...props} visible={visible} animating={animating} />

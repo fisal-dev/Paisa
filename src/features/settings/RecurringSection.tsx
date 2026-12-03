@@ -8,6 +8,7 @@ import { currentMonthKeyIST } from '@/lib/dates';
 import { saveRecurringRuleLocal, useCategories, useRecurring } from '@/lib/db';
 import { formatSignedINR } from '@/lib/money';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import type { Category, EntryType, RecurringRule } from '@/lib/types';
 
 interface RecurringFormModalProps {
@@ -19,6 +20,7 @@ interface RecurringFormModalProps {
 
 function RecurringFormModal(props: RecurringFormModalProps) {
   const { mounted, visible, animating } = usePresence(props.open, 196);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   return (
     <RecurringFormModalContent

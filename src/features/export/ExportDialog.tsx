@@ -20,6 +20,7 @@ import {
 import { useEntries } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import {
   triggerBlobDownload,
   type ExportFormat,
@@ -68,6 +69,7 @@ function canShareFiles(): boolean {
 
 export function ExportDialog(props: ExportDialogProps) {
   const { mounted, visible, animating } = usePresence(props.open, 196);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   const key =
     props.initialPeriod.kind === 'month'

@@ -24,6 +24,7 @@ import {
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { useDirection, usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import { useDesktopHorizontalScroll } from '@/lib/useDesktopHorizontalScroll';
 import { useLiveISTClock } from '@/lib/useLiveISTClock';
 import { CategoryFormModal } from '@/features/categories/CategoryFormModal';
@@ -38,6 +39,7 @@ export function QuickAddSheet() {
   const { open, editingEntry, prefill, closeSheet, showToast } = useQuickAdd();
   const { mounted, visible, animating } = usePresence(open, 196);
   useBodyScrollLock(open);
+  useBackToClose(open, closeSheet);
 
   if (!mounted) return null;
 

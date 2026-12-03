@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   Calendar,
@@ -58,7 +58,10 @@ import {
   useSlips,
 } from '@/lib/db';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import type { Slip, SlipSource } from '@/lib/types';
+
+const PdfViewerModal = lazy(() => import('@/features/slips/PdfViewerModal'));
 
 interface PendingSlipItem {
   key: string;
@@ -132,6 +135,7 @@ export function SlipsPage() {
   const pointerGestureRef = useRef<RowPointerGesture | null>(null);
   const pressTimerRef = useRef<number | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const viewerTriggerRef = useRef<HTMLElement | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [pressedSlipId, setPressedSlipId] = useState<string | null>(null);
@@ -143,6 +147,12 @@ export function SlipsPage() {
   const [editMonthSlip, setEditMonthSlip] = useState<Slip | null>(null);
   const [editMonthValue, setEditMonthValue] = useState('');
   const [deleteSlipTarget, setDeleteSlipTarget] = useState<Slip | null>(null);
+  const [viewingSlip, setViewingSlip] = useState<Slip | null>(null);
+  const [viewerLoaded, setViewerLoaded] = useState(false);
+
+  if (viewingSlip && !viewerLoaded) {
+    setViewerLoaded(true);
+  }
 
   const isOnline = syncStatus !== 'offline' && (typeof navigator === 'undefined' || navigator.onLine);
   const isConfigured = syncStatus !== 'not_configured';
@@ -379,6 +389,30 @@ export function SlipsPage() {
     }
   }, []);
 
+  const closeConfirmSheet = useCallback(() => {
+    if (!savingQueue) setPendingQueue([]);
+  }, [savingQueue]);
+
+  const closeEditMonthModal = useCallback(() => {
+    setEditMonthSlip(null);
+  }, []);
+
+  const closeDeleteModal = useCallback(() => {
+    setDeleteSlipTarget(null);
+  }, []);
+
+  const closeViewer = useCallback(() => {
+    setViewingSlip(null);
+    window.requestAnimationFrame(() => {
+      viewerTriggerRef.current?.focus();
+    });
+  }, []);
+
+  useBackToClose(pendingQueue.length > 0, closeConfirmSheet);
+  useBackToClose(menuSlip !== null, () => closeMenuSheet(true));
+  useBackToClose(editMonthSlip !== null, closeEditMonthModal);
+  useBackToClose(deleteSlipTarget !== null, closeDeleteModal);
+
   // Close active Slips dialog on Escape
   useEffect(() => {
     const anyOpen =
@@ -435,6 +469,7 @@ export function SlipsPage() {
     return (
       lockStatus !== 'unlocked' ||
       quickAddOpen ||
+      viewingSlip !== null ||
       pendingQueue.length > 0 ||
       menuSlip !== null ||
       editMonthSlip !== null ||
@@ -443,6 +478,7 @@ export function SlipsPage() {
   }, [
     lockStatus,
     quickAddOpen,
+    viewingSlip,
     pendingQueue.length,
     menuSlip,
     editMonthSlip,
@@ -546,7 +582,7 @@ export function SlipsPage() {
     }
 
     lastOpenTriggeredAtRef.current = now;
-    handleOpenSlip(slip);
+    handleOpenSlip(slip, e.currentTarget);
   };
 
   const handleDownloadTap = (slip: Slip) => {
@@ -569,10 +605,25 @@ export function SlipsPage() {
     enqueueSlipFetch(slip.id, { thenDownload: true });
   };
 
-  const handleOpenSlip = (slip: Slip) => {
+  const handleOpenSlip = (slip: Slip, triggerEl?: HTMLElement | null) => {
+    if (triggerEl) {
+      viewerTriggerRef.current = triggerEl;
+    } else if (menuSlip !== null && menuTriggerRef.current) {
+      viewerTriggerRef.current = menuTriggerRef.current;
+    } else if (document.activeElement instanceof HTMLElement) {
+      viewerTriggerRef.current = document.activeElement;
+    }
     setMenuSlip(null);
-    enqueueSlipFetch(slip.id, { thenOpen: true });
+    setViewingSlip(slip);
   };
+
+  const handleFallbackNewTab = useCallback(
+    (slip: Slip) => {
+      enqueueSlipFetch(slip.id, { thenOpen: true });
+      showToast('Opened in a new tab');
+    },
+    [showToast]
+  );
 
   const handleToggleOffline = async (slip: Slip) => {
     setMenuSlip(null);
@@ -1384,6 +1435,18 @@ export function SlipsPage() {
             </div>
           </div>
         </Portal>
+      ) : null}
+
+      {/* Lazy In-App PDF Viewer */}
+      {viewerLoaded ? (
+        <Suspense fallback={null}>
+          <PdfViewerModal
+            slip={viewingSlip}
+            onClose={closeViewer}
+            onDownload={handleDownloadTap}
+            onFallbackNewTab={handleFallbackNewTab}
+          />
+        </Suspense>
       ) : null}
     </div>
   );

@@ -3,6 +3,7 @@ import { Fingerprint, X } from 'lucide-react';
 import { cn, Portal } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 import { OfflineAuthError, verifyCurrentPinOnline } from './authFlow';
 import { PrfUnsupportedError } from './biometric';
 import { PinPad } from './PinPad';
@@ -17,6 +18,7 @@ export interface ConfirmPinModalProps {
 
 export function ConfirmPinModal(props: ConfirmPinModalProps) {
   const { mounted, visible, animating } = usePresence(props.open, 154);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   return (
     <ConfirmPinModalContent {...props} visible={visible} animating={animating} />

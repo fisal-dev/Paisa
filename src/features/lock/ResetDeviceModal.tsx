@@ -15,6 +15,7 @@ import { api, ApiError } from '@/lib/api';
 import { getRawOutboxCount, isStoreUnlocked } from '@/lib/db';
 import { getDeviceRecord, getKnownApiUrl } from '@/lib/deviceRecord';
 import { usePresence } from '@/lib/motion';
+import { useBackToClose } from '@/lib/useBackToClose';
 
 export interface ResetDeviceModalProps {
   open: boolean;
@@ -27,6 +28,7 @@ const KEY_COOLDOWN_MS = 30_000;
 
 export function ResetDeviceModal(props: ResetDeviceModalProps) {
   const { mounted, visible, animating } = usePresence(props.open, 154);
+  useBackToClose(props.open, props.onClose);
   if (!mounted) return null;
   return (
     <ResetDeviceModalContent {...props} visible={visible} animating={animating} />

@@ -127,6 +127,10 @@ export default defineConfig(({ mode }) => {
             '**/html2canvas*.js',
             '**/purify*.js',
             '**/index.es-*.js',
+            '**/pdfjs-*.js',
+            '**/pdf.worker*.mjs',
+            '**/pdf.worker*.js',
+            '**/PdfViewerModal-*.js',
           ],
         },
       }),
@@ -176,6 +180,9 @@ export default defineConfig(({ mode }) => {
             }
             if (id.includes('features/export/fonts') || id.includes('features\\export\\fonts')) {
               return 'pdf-fonts';
+            }
+            if (id.includes('node_modules/pdfjs-dist') || id.includes('node_modules\\pdfjs-dist')) {
+              return 'pdfjs';
             }
             return undefined;
           },
