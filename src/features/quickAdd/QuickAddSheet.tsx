@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Check,
   Delete,
@@ -10,12 +11,14 @@ import {
   X,
 } from 'lucide-react';
 import { Button, cn, useBodyScrollLock } from '@/components/ui';
+import { hasSalaryEntryInMonth } from '@/features/slips/slipSalaryHelpers';
 import { DEFAULT_CATEGORIES, getCategoryColorStyle } from '@/lib/categoryColors';
-import { formatShortDate } from '@/lib/dates';
+import { formatShortDate, getMonthName } from '@/lib/dates';
 import {
   restoreEntryLocal,
   saveEntryLocal,
   softDeleteEntryLocal,
+  updateSlipEntryLinkLocal,
   useCategories,
   useEntries,
 } from '@/lib/db';
@@ -32,7 +35,7 @@ const MAX_SUGGESTIONS = 50;
 const KEYPAD_TOP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
 export function QuickAddSheet() {
-  const { open, editingEntry, closeSheet, showToast } = useQuickAdd();
+  const { open, editingEntry, prefill, closeSheet, showToast } = useQuickAdd();
   const { mounted, visible, animating } = usePresence(open, 196);
   useBodyScrollLock(open);
 
@@ -44,6 +47,7 @@ export function QuickAddSheet() {
       sheetVisible={visible}
       animating={animating}
       editingEntry={editingEntry}
+      prefill={prefill}
       closeSheet={closeSheet}
       showToast={showToast}
     />
@@ -55,6 +59,7 @@ interface QuickAddSheetContentProps {
   sheetVisible: boolean;
   animating: boolean;
   editingEntry: ReturnType<typeof useQuickAdd>['editingEntry'];
+  prefill: ReturnType<typeof useQuickAdd>['prefill'];
   closeSheet: () => void;
   showToast: ReturnType<typeof useQuickAdd>['showToast'];
 }
@@ -64,37 +69,42 @@ function QuickAddSheetContent({
   sheetVisible,
   animating,
   editingEntry,
+  prefill,
   closeSheet,
   showToast,
 }: QuickAddSheetContentProps) {
   const isEditMode = editingEntry !== null;
   const { today, yesterday, cutoff30Days } = useLiveISTClock();
 
-  const [type, setType] = useState<EntryType>(() => editingEntry?.type ?? 'expense');
+  const [type, setType] = useState<EntryType>(
+    () => editingEntry?.type ?? prefill?.type ?? 'expense'
+  );
   const { direction: typeDir } = useDirection(type);
   const [amountDigits, setAmountDigits] = useState(() =>
     editingEntry && editingEntry.amount > 0 ? String(Math.round(editingEntry.amount)) : ''
   );
-  const [category, setCategory] = useState(() => editingEntry?.category ?? '');
-  const [item, setItem] = useState(() => editingEntry?.item ?? '');
+  const [category, setCategory] = useState(
+    () => editingEntry?.category ?? prefill?.category ?? ''
+  );
+  const [item, setItem] = useState(() => editingEntry?.item ?? prefill?.item ?? '');
   const [pickedDate, setPickedDate] = useState<string | null>(() =>
-    editingEntry?.date ? editingEntry.date : null
+    editingEntry?.date ? editingEntry.date : (prefill?.date ?? null)
   );
   const date = pickedDate ?? today;
   const setDate = (next: string) => setPickedDate(next);
-  const [note, setNote] = useState(() => editingEntry?.note ?? '');
-  const [showNote, setShowNote] = useState(() => Boolean(editingEntry?.note));
+  const [note, setNote] = useState(() => editingEntry?.note ?? prefill?.note ?? '');
+  const [showNote, setShowNote] = useState(() => Boolean(editingEntry?.note || prefill?.note));
   const [addedCount, setAddedCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
   const [newlyCreatedCategory, setNewlyCreatedCategory] = useState<string | null>(null);
   const [prevSessionKey, setPrevSessionKey] = useState<string>(
-    () => `${open ? '1' : '0'}:${editingEntry?.id ?? 'new'}`
+    () => `${open ? '1' : '0'}:${editingEntry?.id ?? prefill?.sourceSlipId ?? 'new'}`
   );
 
   // Reset form state smoothly when opening a new session or switching edited entry
   // without unmounting the sheet DOM node (keeps mid-close reopen interruptible & fast).
-  const sessionKey = `${open ? '1' : '0'}:${editingEntry?.id ?? 'new'}`;
+  const sessionKey = `${open ? '1' : '0'}:${editingEntry?.id ?? prefill?.sourceSlipId ?? 'new'}`;
   if (sessionKey !== prevSessionKey) {
     setPrevSessionKey(sessionKey);
     if (open) {
@@ -106,6 +116,15 @@ function QuickAddSheetContent({
         setPickedDate(editingEntry.date || null);
         setNote(editingEntry.note);
         setShowNote(Boolean(editingEntry.note));
+        setAddedCount(0);
+      } else if (prefill) {
+        setType(prefill.type);
+        setAmountDigits('');
+        setCategory(prefill.category);
+        setItem(prefill.item ?? '');
+        setPickedDate(prefill.date || null);
+        setNote(prefill.note);
+        setShowNote(Boolean(prefill.note));
         setAddedCount(0);
       } else {
         setType('expense');
@@ -131,9 +150,27 @@ function QuickAddSheetContent({
   );
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const amountDisplayRef = useRef<HTMLDivElement | null>(null);
   const setCategoryRowEl = useDesktopHorizontalScroll();
   const setSuggestionRowEl = useDesktopHorizontalScroll();
   const chipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  // Focus amount display when opened with a salary slip prefill (amount starts empty)
+  useEffect(() => {
+    if (open && prefill?.sourceSlipId) {
+      amountDisplayRef.current?.focus();
+    }
+  }, [open, prefill?.sourceSlipId]);
+
+  const duplicateSalaryMonthName = useMemo(() => {
+    if (!prefill?.sourceSlipId || type !== 'income' || !category) return null;
+    const creditMonth = date.slice(0, 7);
+    if (!creditMonth || creditMonth.length !== 7) return null;
+    if (hasSalaryEntryInMonth(allEntries, creditMonth, category)) {
+      return getMonthName(creditMonth);
+    }
+    return null;
+  }, [prefill?.sourceSlipId, type, category, date, allEntries]);
 
   // Scroll newly created category chip into view once rendered
   useEffect(() => {
@@ -328,19 +365,31 @@ function QuickAddSheetContent({
           amount,
           note,
         });
-        // Reset amount + item + note, keep sheet open for "Add another"
-        setAmountDigits('');
-        setItem('');
-        setNote('');
-        setShowNote(false);
-        setAddedCount((c) => c + 1);
 
-        showToast(
-          `Saved ${formatINR(saved.amount)} · ${saved.category}`,
-          async () => {
-            await softDeleteEntryLocal(saved.id);
-          }
-        );
+        if (prefill?.sourceSlipId) {
+          await updateSlipEntryLinkLocal(prefill.sourceSlipId, saved.id);
+          closeSheet();
+          showToast(
+            `Saved ${formatINR(saved.amount)} · ${saved.category}`,
+            async () => {
+              await softDeleteEntryLocal(saved.id);
+            }
+          );
+        } else {
+          // Reset amount + item + note, keep sheet open for "Add another"
+          setAmountDigits('');
+          setItem('');
+          setNote('');
+          setShowNote(false);
+          setAddedCount((c) => c + 1);
+
+          showToast(
+            `Saved ${formatINR(saved.amount)} · ${saved.category}`,
+            async () => {
+              await softDeleteEntryLocal(saved.id);
+            }
+          );
+        }
       }
     } finally {
       setSaving(false);
@@ -477,9 +526,11 @@ function QuickAddSheetContent({
         <div className="flex-1 overflow-y-auto px-3 pb-2 min-[360px]:px-4 overscroll-contain">
           {/* Large Amount Display (no system keyboard) */}
           <div
+            ref={amountDisplayRef}
+            tabIndex={-1}
             aria-label="Amount"
             aria-live="polite"
-            className="flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-app/75 py-2.5 px-3 min-[360px]:py-3 min-[360px]:px-4"
+            className="flex flex-col items-center justify-center rounded-2xl border border-border-subtle bg-app/75 py-2.5 px-3 min-[360px]:py-3 min-[360px]:px-4 focus:outline-none focus:ring-2 focus:ring-brand/40"
           >
             <p
               data-testid="quick-add-amount"
@@ -495,6 +546,19 @@ function QuickAddSheetContent({
               {formatINR(amount)}
             </p>
           </div>
+
+          {duplicateSalaryMonthName ? (
+            <div
+              data-testid="salary-duplicate-warning"
+              role="alert"
+              className="mt-2.5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-xs font-semibold text-warning"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                A salary entry already exists for {duplicateSalaryMonthName}. Add anyway?
+              </span>
+            </div>
+          ) : null}
 
           {/* Category Chips (sorted by most used in last 30 days) */}
           <div className="mt-2.5 overflow-hidden">

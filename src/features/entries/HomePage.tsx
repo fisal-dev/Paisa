@@ -8,23 +8,41 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from 'react';
-import { useSearchParams } from 'react-router';
-import { ChevronLeft, ChevronRight, CornerUpLeft, Download, Plus, Wallet } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CornerUpLeft,
+  Download,
+  FileText,
+  Plus,
+  Wallet,
+} from 'lucide-react';
 import { Button, Card, cn } from '@/components/ui';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
+import {
+  buildSlipEntryNote,
+  computeSlipDefaultEntryDate,
+  findSalaryCategoryName,
+  getNewPayslipBannerItems,
+} from '@/features/slips/slipSalaryHelpers';
 import { DEFAULT_CATEGORIES } from '@/lib/categoryColors';
 import {
   formatDayHeader,
   formatMonthYear,
+  getMonthName,
   getMonthShortName,
   isValidMonthKey,
   shiftMonthKey,
 } from '@/lib/dates';
 import {
+  dismissSlipBannerLocal,
   restoreEntryLocal,
   softDeleteEntryLocal,
   useCategories,
+  useDismissedSlipIds,
   useEntries,
+  useSlips,
 } from '@/lib/db';
 import { formatINR } from '@/lib/money';
 import { prefersReducedMotion, useDirection, useFlip } from '@/lib/motion';
@@ -48,7 +66,7 @@ const MONTH_SWIPE_THRESHOLD_PX = 56;
 const visitedMonthsThisSession = new Set<string>();
 
 export function HomePage() {
-  const { openQuickAdd, openEditEntry, showToast } = useQuickAdd();
+  const { openQuickAdd, openQuickAddPrefilled, openEditEntry, showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentMonth, today, greeting, todayDisplay } = useLiveISTClock();
@@ -65,6 +83,13 @@ export function HomePage() {
 
   const allEntries = useEntries();
   const dbCategories = useCategories();
+  const allSlips = useSlips();
+  const dismissedSlipIds = useDismissedSlipIds();
+
+  const newPayslipBanners = useMemo(
+    () => getNewPayslipBannerItems(allSlips, allEntries, dismissedSlipIds),
+    [allSlips, allEntries, dismissedSlipIds]
+  );
 
   // Salary & all entries count in the month of their entry date (YYYY-MM).
   // Filtered synchronously from the in-memory decrypted store (0 CLS on unlock).
@@ -216,6 +241,68 @@ export function HomePage() {
       }}
       style={{ touchAction: 'pan-y' }}
     >
+      {/* New payslip banners (email / share only, max 2 stacked + "+N more") */}
+      {newPayslipBanners.length > 0 ? (
+        <div data-testid="payslip-banners" className="flex flex-col gap-2">
+          {newPayslipBanners.slice(0, 2).map((slip) => (
+            <div
+              key={slip.id}
+              data-testid={`payslip-banner-${slip.id}`}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand/25 bg-brand-soft/60 px-3.5 py-2.5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand">
+                  <FileText className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <p className="min-w-0 text-xs font-semibold text-ink-primary">
+                  {getMonthName(slip.month)} payslip received. Add salary entry
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  data-testid={`payslip-banner-add-${slip.id}`}
+                  onClick={() => {
+                    const salaryCategory = findSalaryCategoryName(dbCategories);
+                    openQuickAddPrefilled({
+                      type: 'income',
+                      category: salaryCategory,
+                      date: computeSlipDefaultEntryDate(slip),
+                      note: buildSlipEntryNote(slip.month),
+                      sourceSlipId: slip.id,
+                    });
+                  }}
+                  className="min-h-[36px] px-3 text-xs"
+                >
+                  Add
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid={`payslip-banner-dismiss-${slip.id}`}
+                  onClick={() => void dismissSlipBannerLocal(slip.id)}
+                  className="min-h-[36px] px-2.5 text-xs text-ink-muted"
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ))}
+          {newPayslipBanners.length > 2 ? (
+            <Link
+              to="/slips"
+              data-testid="payslip-banner-more"
+              className="self-start px-1 text-xs font-bold text-brand hover:underline"
+            >
+              +{newPayslipBanners.length - 2} more
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Synchronous IST Greeting & Today's Date (present on first paint) */}
       <div className="flex items-baseline justify-between gap-2">
         <p

@@ -34,7 +34,7 @@ const STYLE_WIDTHS = {
 const STYLE_HIDDEN = {
   Entries: ['id', 'recurringId', 'createdAt', 'updatedAt', 'syncedAt'],
   Recurring: ['id'],
-  Slips: ['id', 'driveFileId', 'sha256', 'updatedAt', 'syncedAt'],
+  Slips: ['id', 'driveFileId', 'sha256', 'entryId', 'updatedAt', 'syncedAt'],
 };
 
 const STYLE_CENTER = ['type', 'deleted', 'active', 'archived', 'order', 'dayOfMonth', 'source', 'icon', 'month', 'date'];

@@ -52,6 +52,7 @@ const SCHEMAS = {
     'updatedAt',
     'deleted',
     'syncedAt',
+    'entryId',
   ],
 };
 
@@ -59,7 +60,7 @@ const SCHEMAS = {
 const TEXT_FORMAT_COLUMNS = {
   Entries: ['date', 'createdAt', 'updatedAt', 'syncedAt'],
   Recurring: ['startMonth', 'endMonth', 'lastGenerated'],
-  Slips: ['month', 'receivedAt', 'updatedAt', 'syncedAt'],
+  Slips: ['month', 'receivedAt', 'updatedAt', 'syncedAt', 'entryId'],
 };
 
 const SEED_CATEGORIES = [
@@ -97,6 +98,8 @@ const MAX_SLIP_BYTES = 10 * 1024 * 1024; // 10 MB raw PDF max
 const SLIPS_FOLDER_NAME = 'Paisa Salary Slips';
 const SLIPS_FOLDER_ID_PROP = 'slipsFolderId';
 const SLIP_EMAIL_QUERY_PROP = 'slipEmailQuery';
+const SLIP_NOTIFY_PROP = 'slipNotify';
+const PAISA_APP_URL = 'https://mypaisa.pages.dev';
 const SLIP_SEEN_MSG_IDS_PROP = 'slipSeenMessageIds';
 const SLIP_LAST_IMPORT_PROP = 'lastSlipImportAt';
 const SLIP_IMPORT_COOLDOWN_MS = 60 * 1000; // 1 minute rate limit for importSlipsNow
@@ -944,7 +947,7 @@ function constantTimeEquals_(a, b) {
  * Sheet Read / Write Helpers (Whole-Range Only)
  * ========================================================================== */
 
-const SCHEMA_OK_CACHE_KEY = 'schemaOk:v6';
+const SCHEMA_OK_CACHE_KEY = 'schemaOk:v7';
 const SCHEMA_OK_CACHE_SECONDS = 3600;
 const API_KEY_HASH_CACHE_KEY = 'apiKeyHash';
 const API_KEY_HASH_CACHE_SECONDS = 600;
@@ -1326,6 +1329,7 @@ function normalizeSlipRow_(row) {
     updatedAt: normalizeIso_(row.updatedAt),
     deleted: toBoolean_(row.deleted),
     syncedAt: normalizeIso_(row.syncedAt),
+    entryId: String(row.entryId || '').trim(),
   };
 }
 
@@ -1420,6 +1424,7 @@ function handleUploadSlip_(ss, payload, serverTime) {
       updatedAt: serverTime,
       deleted: false,
       syncedAt: serverTime,
+      entryId: '',
     };
 
     existingList.push(newRow);
@@ -1490,8 +1495,15 @@ function handleGetSlip_(ss, payload, serverTime) {
 
 function handleUpdateSlip_(ss, payload, serverTime) {
   const id = String(payload.id || '').trim();
-  const month = String(payload.month || '').trim();
-  if (!id || !SLIP_MONTH_RE.test(month)) {
+  const hasMonth = typeof payload.month === 'string' && payload.month.trim().length > 0;
+  const month = hasMonth ? payload.month.trim() : '';
+  const hasEntryId = typeof payload.entryId === 'string';
+  const entryId = hasEntryId ? payload.entryId.trim().slice(0, 100) : '';
+
+  if (!id || (!hasMonth && !hasEntryId)) {
+    return jsonError_('INVALID_PAYLOAD');
+  }
+  if (hasMonth && !SLIP_MONTH_RE.test(month)) {
     return jsonError_('INVALID_PAYLOAD');
   }
 
@@ -1501,7 +1513,12 @@ function handleUpdateSlip_(ss, payload, serverTime) {
     let found = null;
     for (let i = 0; i < allSlips.length; i++) {
       if (allSlips[i].id === id && !allSlips[i].deleted) {
-        allSlips[i].month = month;
+        if (hasMonth) {
+          allSlips[i].month = month;
+        }
+        if (hasEntryId) {
+          allSlips[i].entryId = entryId;
+        }
         allSlips[i].updatedAt = serverTime;
         allSlips[i].syncedAt = serverTime;
         found = allSlips[i];
@@ -1696,6 +1713,7 @@ function importSlipsFromGmail_(optSs) {
     let skipped = 0;
     let dirty = false;
     let seenDirty = false;
+    const importedMonths = [];
     const serverTime = new Date().toISOString();
     let folder = null;
 
@@ -1766,8 +1784,10 @@ function importSlipsFromGmail_(optSs) {
             updatedAt: serverTime,
             deleted: false,
             syncedAt: serverTime,
+            entryId: '',
           });
           activeHashes[hash] = true;
+          importedMonths.push(month);
           imported++;
           dirty = true;
         }
@@ -1788,8 +1808,63 @@ function importSlipsFromGmail_(optSs) {
       props.setProperty(SLIP_SEEN_MSG_IDS_PROP, JSON.stringify(seenIds));
     }
 
+    if (importedMonths.length > 0) {
+      sendSlipImportNotification_(props, importedMonths);
+    }
+
     return { imported: imported, skipped: skipped };
   });
+}
+
+function formatSlipMonthLabel_(ym) {
+  const parts = String(ym || '').split('-');
+  const year = parts[0] || '';
+  const mIdx = parseInt(parts[1], 10) - 1;
+  const fullNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const name = mIdx >= 0 && mIdx < 12 ? fullNames[mIdx] : ym;
+  return year ? name + ' ' + year : name;
+}
+
+/**
+ * Sends a single plain-text email ping to the script owner when Gmail import saves new slips.
+ * Never includes amounts, file names, attachments, or email contents; never throws.
+ */
+function sendSlipImportNotification_(props, importedMonths) {
+  try {
+    const notifySetting = String(props.getProperty(SLIP_NOTIFY_PROP) || 'on')
+      .trim()
+      .toLowerCase();
+    if (notifySetting === 'off') {
+      return;
+    }
+
+    const recipient = String(Session.getEffectiveUser().getEmail() || '').trim();
+    if (!recipient) {
+      return;
+    }
+
+    const labels = [];
+    for (let i = 0; i < importedMonths.length; i++) {
+      labels.push(formatSlipMonthLabel_(importedMonths[i]));
+    }
+
+    const subject =
+      labels.length === 1
+        ? 'Paisa: ' + labels[0] + ' payslip saved'
+        : 'Paisa: ' + String(labels.length) + ' new payslips saved';
+
+    const body =
+      labels.length === 1
+        ? 'New payslip saved for ' + labels[0] + '.\n\nOpen Paisa: ' + PAISA_APP_URL
+        : 'New payslips saved for: ' + labels.join(', ') + '.\n\nOpen Paisa: ' + PAISA_APP_URL;
+
+    MailApp.sendEmail(recipient, subject, body);
+  } catch (_err) {
+    // A failed notification email must never fail the import
+  }
 }
 
 /**
@@ -1801,14 +1876,25 @@ function runSlipEmailImport() {
 
 /**
  * Run once by hand in Apps Script editor to save the Gmail search query
- * (defaults to RazorpayX payroll query if omitted) and install the daily ~7 AM IST trigger.
+ * (defaults to RazorpayX payroll query if omitted), optional notify setting ('on'|'off'),
+ * and install the daily ~7 AM IST trigger.
  */
-function setupSlipEmail(query) {
+function setupSlipEmail(query, notify) {
+  const props = PropertiesService.getScriptProperties();
   const q =
     typeof query === 'string' && query.trim().length > 0
       ? query.trim()
       : DEFAULT_SLIP_EMAIL_QUERY;
-  PropertiesService.getScriptProperties().setProperty(SLIP_EMAIL_QUERY_PROP, q);
+  props.setProperty(SLIP_EMAIL_QUERY_PROP, q);
+
+  if (notify !== undefined) {
+    const isOff =
+      notify === false ||
+      (typeof notify === 'string' && notify.trim().toLowerCase() === 'off');
+    props.setProperty(SLIP_NOTIFY_PROP, isOff ? 'off' : 'on');
+  } else if (!props.getProperty(SLIP_NOTIFY_PROP)) {
+    props.setProperty(SLIP_NOTIFY_PROP, 'on');
+  }
 
   removeSlipEmailTrigger();
 

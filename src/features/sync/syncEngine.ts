@@ -301,7 +301,11 @@ async function runSyncOnce(): Promise<SyncRunResult> {
             if (typeof sRow.seq === 'number') await deleteOutboxSeqs([sRow.seq]);
             continue;
           }
-          const updRes = await post('updateSlip', { id: slip.id, month: slip.month });
+          const updRes = await post('updateSlip', {
+            id: slip.id,
+            month: slip.month,
+            entryId: slip.entryId ?? '',
+          });
           if (isStoreUnlocked()) {
             await applyPulledSlips({
               slipsToPut: [updRes.data.slip],

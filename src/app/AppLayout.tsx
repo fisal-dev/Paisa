@@ -1,11 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { AlertTriangle, BarChart3, FileText, Home, Plus, Settings } from 'lucide-react';
 import { BrandMark, cn } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { UndoToast } from '@/features/quickAdd/UndoToast';
+import { getNewPayslipBannerItems } from '@/features/slips/slipSalaryHelpers';
 import { SyncBadge } from '@/features/sync/SyncBadge';
+import { useDismissedSlipIds, useEntries, useSlips } from '@/lib/db';
 import { useDirection } from '@/lib/motion';
 
 const QuickAddSheet = lazy(() => import('@/features/quickAdd/QuickAddSheet'));
@@ -65,6 +67,14 @@ function AppShell() {
   const { weakKey } = useLock();
   const location = useLocation();
   const [sheetLoaded, setSheetLoaded] = useState(false);
+
+  const allSlips = useSlips();
+  const allEntries = useEntries();
+  const dismissedSlipIds = useDismissedSlipIds();
+  const hasNewSlips = useMemo(
+    () => getNewPayslipBannerItems(allSlips, allEntries, dismissedSlipIds).length > 0,
+    [allSlips, allEntries, dismissedSlipIds]
+  );
 
   // Keep QuickAddSheet mounted after first open so rapid open/close is interruptible
   if (open && !sheetLoaded) {
@@ -193,11 +203,18 @@ function AppShell() {
                     <span
                       key={isActive ? 'active' : 'idle'}
                       className={cn(
-                        'flex h-7 w-11 items-center justify-center min-[360px]:w-12',
+                        'relative flex h-7 w-11 items-center justify-center min-[360px]:w-12',
                         isActive && 'paisa-tab-icon-pop'
                       )}
                     >
                       <Icon className="h-5 w-5" aria-hidden="true" />
+                      {to === '/slips' && hasNewSlips ? (
+                        <span
+                          data-testid="slips-tab-dot"
+                          aria-label="New payslip received"
+                          className="absolute top-0.5 right-2.5 h-2 w-2 rounded-full bg-brand ring-2 ring-surface"
+                        />
+                      ) : null}
                     </span>
                     <span className="leading-none">{label}</span>
                   </>

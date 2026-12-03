@@ -25,6 +25,7 @@ import type {
 
 export const ENCRYPTED_DB_NAME = 'paisa_enc';
 export const API_KEY_META_KEY = 'apiKey';
+const DISMISSED_SLIPS_META_KEY = 'dismissedSlipIds';
 
 export class LockedError extends Error {
   constructor(message = 'Paisa is locked. Unlock to access local data.') {
@@ -111,6 +112,7 @@ let recurringSnap: RecurringRule[] = [];
 let outboxSnap: OutboxRow[] = [];
 let slipsSnap: Slip[] = [];
 let cachedSlipIdsSnap: ReadonlySet<string> = new Set<string>();
+let dismissedSlipIdsSnap: ReadonlySet<string> = new Set<string>();
 
 const storeListeners = new Set<() => void>();
 const localWriteListeners = new Set<() => void>();
@@ -159,6 +161,26 @@ function rebuildSlipsSnap(): void {
 
 function rebuildCachedSlipIdsSnap(): void {
   cachedSlipIdsSnap = new Set(cachedSlipIdsSet);
+}
+
+function rebuildDismissedSlipIdsSnap(): void {
+  const raw = metaMap.get(DISMISSED_SLIPS_META_KEY);
+  if (!raw) {
+    dismissedSlipIdsSnap = new Set<string>();
+    return;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      dismissedSlipIdsSnap = new Set(
+        parsed.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      );
+      return;
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  dismissedSlipIdsSnap = new Set<string>();
 }
 
 export function subscribeStore(listener: () => void): () => void {
@@ -270,6 +292,7 @@ export async function unlockEncryptedStore(dk: DataKeyBundle): Promise<void> {
   rebuildOutboxSnap();
   rebuildSlipsSnap();
   rebuildCachedSlipIdsSnap();
+  rebuildDismissedSlipIdsSnap();
 
   const apiUrl = getDeviceRecord()?.apiUrl ?? '';
   const apiKey = metaMap.get(API_KEY_META_KEY) ?? '';
@@ -306,6 +329,7 @@ export function lockEncryptedStore(): void {
   outboxSnap = [];
   slipsSnap = [];
   cachedSlipIdsSnap = new Set<string>();
+  dismissedSlipIdsSnap = new Set<string>();
   emitStoreChange();
 }
 
@@ -404,6 +428,8 @@ const recurringSnapshot = (): RecurringRule[] => (activeKey ? recurringSnap : EM
 const slipsSnapshot = (): Slip[] => (activeKey ? slipsSnap : EMPTY_SLIPS);
 const cachedSlipIdsSnapshot = (): ReadonlySet<string> =>
   activeKey ? cachedSlipIdsSnap : EMPTY_SLIP_IDS;
+const dismissedSlipIdsSnapshot = (): ReadonlySet<string> =>
+  activeKey ? dismissedSlipIdsSnap : EMPTY_SLIP_IDS;
 
 export function useEntries(): Entry[] {
   return useSyncExternalStore(subscribeStore, entriesSnapshot, entriesSnapshot);
@@ -423,6 +449,27 @@ export function useSlips(): Slip[] {
 
 export function useCachedSlipIds(): ReadonlySet<string> {
   return useSyncExternalStore(subscribeStore, cachedSlipIdsSnapshot, cachedSlipIdsSnapshot);
+}
+
+export function useDismissedSlipIds(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeStore, dismissedSlipIdsSnapshot, dismissedSlipIdsSnapshot);
+}
+
+/**
+ * Dismisses a slip's "new payslip" banner on this device only (encrypted local meta, not synced).
+ */
+export async function dismissSlipBannerLocal(slipId: string): Promise<void> {
+  const dk = assertUnlocked();
+  const next = new Set(dismissedSlipIdsSnap);
+  if (next.has(slipId)) return;
+  next.add(slipId);
+  const value = JSON.stringify(Array.from(next));
+  const record: MetaRecord = { key: DISMISSED_SLIPS_META_KEY, value };
+  const encMeta = await encryptJson(dk.aesKey, record);
+  await encDb.meta.put({ k: DISMISSED_SLIPS_META_KEY, ...encMeta });
+  metaMap.set(DISMISSED_SLIPS_META_KEY, value);
+  rebuildDismissedSlipIdsSnap();
+  emitStoreChange();
 }
 
 export function isSlipCachedLocal(id: string): boolean {
@@ -568,6 +615,15 @@ export async function softDeleteEntryLocal(id: string): Promise<Entry | null> {
   rebuildOutboxSnap();
   emitStoreChange();
   notifyLocalWrite();
+
+  // If any active slip was linked to this deleted entry, clear its link so the user can add again
+  const linkedSlips = Array.from(slipsMap.values()).filter(
+    (s) => !s.deleted && s.entryId === updated.id
+  );
+  for (const linked of linkedSlips) {
+    await updateSlipEntryLinkLocal(linked.id, '');
+  }
+
   return updated;
 }
 
@@ -606,6 +662,15 @@ export async function restoreEntryLocal(id: string): Promise<Entry | null> {
   rebuildOutboxSnap();
   emitStoreChange();
   notifyLocalWrite();
+
+  // If any active slip was linked to this deleted entry, clear its link so the user can add again
+  const linkedSlips = Array.from(slipsMap.values()).filter(
+    (s) => !s.deleted && s.entryId === updated.id
+  );
+  for (const linked of linkedSlips) {
+    await updateSlipEntryLinkLocal(linked.id, '');
+  }
+
   return updated;
 }
 
@@ -964,6 +1029,7 @@ export async function saveSlipLocal(
   }
   rebuildSlipsSnap();
   rebuildCachedSlipIdsSnap();
+  rebuildDismissedSlipIdsSnap();
   rebuildOutboxSnap();
   emitStoreChange();
   notifyLocalWrite();
@@ -980,6 +1046,49 @@ export async function updateSlipMonthLocal(id: string, month: string): Promise<S
   const updated: Slip = {
     ...existing,
     month: month.trim(),
+    updatedAt: nowIso,
+  };
+  const outboxItem: OutboxRow = {
+    table: 'slipUpdate',
+    rowId: updated.id,
+    updatedAt: nowIso,
+  };
+
+  const [encMeta, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, updated),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction('rw', [encDb.slips, encDb.outbox], async () => {
+    await encDb.slips.put({ k: updated.id, ...encMeta });
+    return encDb.outbox.add(encOutbox);
+  });
+
+  slipsMap.set(updated.id, updated);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildSlipsSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return updated;
+}
+
+/** Links (or clears when entryId is '') a salary entry on a slip and queues `slipUpdate`. */
+export async function updateSlipEntryLinkLocal(
+  id: string,
+  entryId: string
+): Promise<Slip | null> {
+  const dk = assertUnlocked();
+  const existing = slipsMap.get(id);
+  if (!existing || existing.deleted) return null;
+
+  const trimmedEntryId = entryId.trim();
+  const nowIso = new Date().toISOString();
+  const updated: Slip = {
+    ...existing,
+    entryId: trimmedEntryId,
     updatedAt: nowIso,
   };
   const outboxItem: OutboxRow = {
@@ -1049,6 +1158,7 @@ export async function deleteSlipLocal(id: string): Promise<Slip | null> {
   }
   rebuildSlipsSnap();
   rebuildCachedSlipIdsSnap();
+  rebuildDismissedSlipIdsSnap();
   rebuildOutboxSnap();
   emitStoreChange();
   notifyLocalWrite();

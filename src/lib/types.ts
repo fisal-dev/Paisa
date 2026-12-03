@@ -54,6 +54,7 @@ export interface Slip {
   updatedAt: string; // ISO datetime
   deleted: boolean;
   syncedAt?: string;
+  entryId?: string; // Linked salary Entry ID (synced via updateSlip)
 }
 
 export type OutboxTable =
@@ -210,7 +211,8 @@ export interface GetSlipResult {
 
 export interface UpdateSlipPayload {
   id: string;
-  month: string;
+  month?: string;
+  entryId?: string;
 }
 
 export interface UpdateSlipResult {
