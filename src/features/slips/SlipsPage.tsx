@@ -20,7 +20,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Badge, Button, Card } from '@/components/ui';
+import { Badge, Button, Card, cn } from '@/components/ui';
+import { useLock } from '@/features/lock/LockContext';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { consumeSharedSlips } from '@/features/slips/shareTarget';
 import {
@@ -70,6 +71,24 @@ interface PendingSlipItem {
 }
 
 const PERSIST_ASKED_KEY = 'paisa.storagePersistAsked';
+const TAP_MOVE_THRESHOLD_PX = 10;
+const TAP_MAX_DURATION_MS = 500;
+const SCROLL_COOLDOWN_MS = 250;
+const OPEN_DEBOUNCE_MS = 1000;
+const PRESS_VISUAL_DELAY_MS = 80;
+
+function nowMs(): number {
+  return Date.now();
+}
+
+interface RowPointerGesture {
+  slipId: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startTime: number;
+  cancelled: boolean;
+}
 
 function formatShortMonthYear(monthKey: string): string {
   const [year] = monthKey.split('-');
@@ -100,15 +119,21 @@ export function SlipsPage() {
   const fetchStates = useSlipFetchStates();
   const allEntries = useEntries();
   const allCategories = useCategories();
+  const { status: lockStatus } = useLock();
   const { status: syncStatus, syncNow } = useSync();
-  const { showToast, openQuickAddPrefilled, openEditEntry } = useQuickAdd();
+  const { open: quickAddOpen, showToast, openQuickAddPrefilled, openEditEntry } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const shareConsumedRef = useRef(false);
+  const lastScrollAtRef = useRef(0);
+  const lastOpenTriggeredAtRef = useRef(0);
+  const pointerGestureRef = useRef<RowPointerGesture | null>(null);
+  const pressTimerRef = useRef<number | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
+  const [pressedSlipId, setPressedSlipId] = useState<string | null>(null);
   const [pendingQueue, setPendingQueue] = useState<PendingSlipItem[]>([]);
   const [savingQueue, setSavingQueue] = useState(false);
   const [checkingEmail, setCheckingEmail] = useState(false);
@@ -342,6 +367,144 @@ export function SlipsPage() {
       note: buildSlipEntryNote(slip.month),
       sourceSlipId: slip.id,
     });
+  };
+
+  // Track recent scroll / touchmove timestamps for accidental-touch cooldown
+  useEffect(() => {
+    const markScrolled = () => {
+      lastScrollAtRef.current = Date.now();
+      if (pointerGestureRef.current) {
+        pointerGestureRef.current.cancelled = true;
+      }
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+      setPressedSlipId(null);
+    };
+
+    window.addEventListener('scroll', markScrolled, { passive: true, capture: true });
+    window.addEventListener('touchmove', markScrolled, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', markScrolled, { capture: true });
+      window.removeEventListener('touchmove', markScrolled);
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const isRowTapBlocked = useCallback((): boolean => {
+    return (
+      lockStatus !== 'unlocked' ||
+      quickAddOpen ||
+      pendingQueue.length > 0 ||
+      menuSlip !== null ||
+      editMonthSlip !== null ||
+      deleteSlipTarget !== null
+    );
+  }, [
+    lockStatus,
+    quickAddOpen,
+    pendingQueue.length,
+    menuSlip,
+    editMonthSlip,
+    deleteSlipTarget,
+  ]);
+
+  const clearPressVisual = useCallback(() => {
+    if (pressTimerRef.current !== null) {
+      window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+    setPressedSlipId(null);
+  }, []);
+
+  const handleRowPointerDown = (e: React.PointerEvent<HTMLButtonElement>, slipId: string) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearPressVisual();
+
+    if (isRowTapBlocked() || nowMs() - lastScrollAtRef.current < SCROLL_COOLDOWN_MS) {
+      pointerGestureRef.current = {
+        slipId,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startTime: nowMs(),
+        cancelled: true,
+      };
+      return;
+    }
+
+    pointerGestureRef.current = {
+      slipId,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: nowMs(),
+      cancelled: false,
+    };
+
+    pressTimerRef.current = window.setTimeout(() => {
+      pressTimerRef.current = null;
+      const g = pointerGestureRef.current;
+      if (g && !g.cancelled && g.slipId === slipId) {
+        setPressedSlipId(slipId);
+      }
+    }, PRESS_VISUAL_DELAY_MS);
+  };
+
+  const handleRowPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = pointerGestureRef.current;
+    if (!g || g.cancelled || g.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
+    if (dist >= TAP_MOVE_THRESHOLD_PX) {
+      g.cancelled = true;
+      clearPressVisual();
+    }
+  };
+
+  const handleRowPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    clearPressVisual();
+    const g = pointerGestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
+    const elapsed = nowMs() - g.startTime;
+    if (dist >= TAP_MOVE_THRESHOLD_PX || elapsed >= TAP_MAX_DURATION_MS) {
+      g.cancelled = true;
+    }
+  };
+
+  const handleRowPointerCancel = () => {
+    if (pointerGestureRef.current) {
+      pointerGestureRef.current.cancelled = true;
+    }
+    clearPressVisual();
+  };
+
+  const handleRowMainClick = (e: React.MouseEvent<HTMLButtonElement>, slip: Slip) => {
+    clearPressVisual();
+    const gesture = pointerGestureRef.current;
+    pointerGestureRef.current = null;
+
+    if (isRowTapBlocked()) return;
+
+    const status = fetchStates.get(slip.id)?.status;
+    if (status === 'queued' || status === 'downloading') return;
+
+    const now = nowMs();
+    if (now - lastOpenTriggeredAtRef.current < OPEN_DEBOUNCE_MS) return;
+
+    // Pointer activation (e.detail > 0): enforce scroll cooldown & tap-vs-scroll gesture guard.
+    // Keyboard activation (Enter/Space, e.detail === 0) skips pointer movement checks.
+    if (e.detail !== 0) {
+      if (now - lastScrollAtRef.current < SCROLL_COOLDOWN_MS) return;
+      if (gesture && (gesture.cancelled || gesture.slipId !== slip.id)) return;
+    }
+
+    lastOpenTriggeredAtRef.current = now;
+    handleOpenSlip(slip);
   };
 
   const handleDownloadTap = (slip: Slip) => {
@@ -610,94 +773,54 @@ export function SlipsPage() {
                       data-fetch-status={fetchStatus}
                       className="flex flex-col gap-2 px-3.5 py-3"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          data-testid={`slip-open-btn-${slip.id}`}
+                          aria-label={`Open ${formatMonthYear(slip.month)} slip PDF`}
+                          onPointerDown={(e) => handleRowPointerDown(e, slip.id)}
+                          onPointerMove={handleRowPointerMove}
+                          onPointerUp={handleRowPointerUp}
+                          onPointerCancel={handleRowPointerCancel}
+                          onPointerLeave={clearPressVisual}
+                          onClick={(e) => handleRowMainClick(e, slip)}
+                          className={cn(
+                            'flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-xl text-left transition-[transform,opacity] duration-[150ms] ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 cursor-pointer',
+                            pressedSlipId === slip.id && 'opacity-80 motion-safe:scale-[0.985]'
+                          )}
+                        >
                           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
                             <FileText className="h-4.5 w-4.5" aria-hidden="true" />
                           </span>
 
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="truncate text-sm font-bold text-ink-primary">
+                          <span className="block min-w-0 flex-1 overflow-hidden">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-bold text-ink-primary">
                                 {formatMonthYear(slip.month)}
-                              </p>
+                              </span>
                               <Badge tone="neutral" className="text-[11px]">
                                 {sourceLabel(slip.source)}
                               </Badge>
-                              {isQueued ? (
-                                <button
-                                  type="button"
-                                  data-testid={`slip-queued-badge-${slip.id}`}
-                                  onClick={() => cancelSlipFetch(slip.id)}
-                                  title="Tap to cancel queued download"
-                                  className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary paisa-press cursor-pointer"
-                                >
-                                  <Clock className="h-3 w-3" aria-hidden="true" />
-                                  <span>Queued</span>
-                                </button>
-                              ) : null}
-                            </div>
+                            </span>
 
-                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-muted">
+                            <span className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-muted">
                               <span className="min-w-0 truncate">{slip.fileName}</span>
                               <span aria-hidden="true">·</span>
                               <span className="shrink-0 font-mono tabular-money">
                                 {formatFileSize(slip.size)}
                               </span>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className="inline-flex shrink-0 items-center gap-1"
-                                title={
-                                  isCached
-                                    ? 'Cached offline on this device'
-                                    : isQueued
-                                      ? 'Queued for download'
-                                      : isDownloading
-                                        ? 'Downloading'
-                                        : isFailed
-                                          ? fetchState?.error || 'Download failed'
-                                          : 'Stored in Google Drive'
-                                }
-                              >
-                                {isCached ? (
-                                  <CheckCircle2
-                                    className="h-3 w-3 text-income"
-                                    aria-label="Available offline"
-                                  />
-                                ) : isQueued ? (
-                                  <Clock
-                                    className="h-3 w-3 text-ink-muted"
-                                    aria-label="Queued"
-                                  />
-                                ) : isDownloading ? (
-                                  <Loader2
-                                    className="h-3 w-3 text-brand motion-safe:animate-spin"
-                                    aria-label="Downloading"
-                                  />
-                                ) : isFailed ? (
-                                  <RotateCcw
-                                    className="h-3 w-3 text-expense"
-                                    aria-label="Download failed"
-                                  />
-                                ) : (
-                                  <Cloud
-                                    className="h-3 w-3 text-ink-muted"
-                                    aria-label="In cloud"
-                                  />
-                                )}
-                              </span>
-                            </div>
+                            </span>
 
                             {isFailed && fetchState?.error ? (
-                              <p
+                              <span
                                 data-testid={`slip-error-${slip.id}`}
-                                className="mt-0.5 truncate text-[11px] font-semibold text-expense"
+                                className="mt-0.5 block truncate text-[11px] font-semibold text-expense"
                               >
                                 {fetchState.error}
-                              </p>
+                              </span>
                             ) : null}
-                          </div>
-                        </div>
+                          </span>
+                        </button>
 
                         <div className="flex shrink-0 items-center gap-0.5">
                           <button
@@ -757,8 +880,8 @@ export function SlipsPage() {
                         </div>
                       </div>
 
-                      {/* Salary entry link / add button */}
-                      <div className="flex items-center pl-[52px]">
+                      {/* Salary entry link / add button + offline/queued status indicators */}
+                      <div className="flex flex-wrap items-center gap-2 pl-[52px]">
                         {linkedEntry ? (
                           <button
                             type="button"
@@ -779,6 +902,54 @@ export function SlipsPage() {
                             <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>Add salary entry</span>
                           </button>
+                        )}
+
+                        {isQueued ? (
+                          <button
+                            type="button"
+                            data-testid={`slip-queued-badge-${slip.id}`}
+                            onClick={() => cancelSlipFetch(slip.id)}
+                            title="Tap to cancel queued download"
+                            className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary paisa-press cursor-pointer"
+                          >
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            <span>Queued</span>
+                          </button>
+                        ) : (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-muted"
+                            title={
+                              isCached
+                                ? 'Cached offline on this device'
+                                : isDownloading
+                                  ? 'Downloading'
+                                  : isFailed
+                                    ? fetchState?.error || 'Download failed'
+                                    : 'Stored in Google Drive'
+                            }
+                          >
+                            {isCached ? (
+                              <CheckCircle2
+                                className="h-3.5 w-3.5 text-income"
+                                aria-label="Available offline"
+                              />
+                            ) : isDownloading ? (
+                              <Loader2
+                                className="h-3.5 w-3.5 text-brand motion-safe:animate-spin"
+                                aria-label="Downloading"
+                              />
+                            ) : isFailed ? (
+                              <RotateCcw
+                                className="h-3.5 w-3.5 text-expense"
+                                aria-label="Download failed"
+                              />
+                            ) : (
+                              <Cloud
+                                className="h-3.5 w-3.5 text-ink-muted"
+                                aria-label="In cloud"
+                              />
+                            )}
+                          </span>
                         )}
                       </div>
                     </div>
