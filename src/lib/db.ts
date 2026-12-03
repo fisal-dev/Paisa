@@ -425,6 +425,10 @@ export function useCachedSlipIds(): ReadonlySet<string> {
   return useSyncExternalStore(subscribeStore, cachedSlipIdsSnapshot, cachedSlipIdsSnapshot);
 }
 
+export function isSlipCachedLocal(id: string): boolean {
+  return activeKey !== null && cachedSlipIdsSet.has(id);
+}
+
 
 /* ============================================================================
  * ID Generators

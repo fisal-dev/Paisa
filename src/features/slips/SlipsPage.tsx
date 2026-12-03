@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import {
   Calendar,
   CheckCircle2,
+  Clock,
   Cloud,
   Download,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
   Mail,
   MoreVertical,
   Plus,
+  RotateCcw,
   Share2,
   Trash2,
   Upload,
@@ -21,24 +23,24 @@ import { Badge, Button, Card } from '@/components/ui';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { consumeSharedSlips } from '@/features/slips/shareTarget';
 import {
-  base64ToArrayBuffer,
-  createTrackedSlipBlobUrl,
+  cancel as cancelSlipFetch,
+  clearRowState as clearSlipFetchRowState,
+  enqueue as enqueueSlipFetch,
+  useSlipFetchStates,
+} from '@/features/slips/slipFetchQueue';
+import {
   detectSlipMonth,
   findDuplicateSlip,
   formatFileSize,
-  revokeTrackedSlipBlobUrl,
   validatePdfFile,
 } from '@/features/slips/slipUtils';
 import { useSync } from '@/features/sync/SyncContext';
 import { api, ApiError } from '@/lib/api';
-import { sha256HexBytes } from '@/lib/crypto';
 import { formatMonthYear, getMonthShortName, isValidMonthKey } from '@/lib/dates';
 import {
-  cacheSlipBytesLocal,
   createSlipId,
   deleteSlipLocal,
   evictSlipBytesLocal,
-  readSlipBytesLocal,
   saveSlipLocal,
   updateSlipMonthLocal,
   useCachedSlipIds,
@@ -85,6 +87,7 @@ function requestPersistentStorageOnce(): void {
 export function SlipsPage() {
   const slips = useSlips();
   const cachedIds = useCachedSlipIds();
+  const fetchStates = useSlipFetchStates();
   const { status: syncStatus, syncNow } = useSync();
   const { showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -97,16 +100,6 @@ export function SlipsPage() {
   const [pendingQueue, setPendingQueue] = useState<PendingSlipItem[]>([]);
   const [savingQueue, setSavingQueue] = useState(false);
   const [checkingEmail, setCheckingEmail] = useState(false);
-  const [busySlipIds, setBusySlipIds] = useState<ReadonlySet<string>>(() => new Set());
-
-  const markSlipBusy = useCallback((id: string, busy: boolean) => {
-    setBusySlipIds((prev) => {
-      const next = new Set(prev);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
 
   const [menuSlip, setMenuSlip] = useState<Slip | null>(null);
   const [editMonthSlip, setEditMonthSlip] = useState<Slip | null>(null);
@@ -319,101 +312,48 @@ export function SlipsPage() {
     }
   };
 
-  const getVerifiedSlipBytes = useCallback(async (slip: Slip): Promise<ArrayBuffer> => {
-    const cached = await readSlipBytesLocal(slip.id);
-    if (cached) {
-      const hash = await sha256HexBytes(cached);
-      if (hash === slip.sha256.toLowerCase()) {
-        return cached;
+  const handleDownloadTap = (slip: Slip) => {
+    const state = fetchStates.get(slip.id);
+    if (state?.status === 'queued') {
+      if (state.thenDownload) {
+        cancelSlipFetch(slip.id);
+      } else {
+        // Queued for offline-cache only -> upgrade to "download when ready"
+        enqueueSlipFetch(slip.id, { thenDownload: true });
       }
-      await evictSlipBytesLocal(slip.id);
+      return;
     }
-
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      throw new Error('Offline — connect to download this slip.');
+    if (state?.status === 'downloading') {
+      if (!state.thenDownload) {
+        enqueueSlipFetch(slip.id, { thenDownload: true });
+      }
+      return;
     }
-
-    const res = await api.getSlip({ id: slip.id });
-    const buf = base64ToArrayBuffer(res.data.dataBase64);
-    const hash = await sha256HexBytes(buf);
-    if (hash !== slip.sha256.toLowerCase()) {
-      throw new Error('Integrity check failed — file hash mismatch.');
-    }
-
-    await cacheSlipBytesLocal(slip.id, buf);
-    return buf;
-  }, []);
-
-  const handleDownloadSlip = async (slip: Slip) => {
-    if (busySlipIds.has(slip.id)) return;
-    markSlipBusy(slip.id, true);
-    try {
-      const buf = await getVerifiedSlipBytes(slip);
-      const url = createTrackedSlipBlobUrl(buf);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = slip.fileName || 'salary-slip.pdf';
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => {
-        revokeTrackedSlipBlobUrl(url);
-      }, 1500);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not download slip.';
-      showToast(msg);
-    } finally {
-      markSlipBusy(slip.id, false);
-    }
+    enqueueSlipFetch(slip.id, { thenDownload: true });
   };
 
-  const handleOpenSlip = async (slip: Slip) => {
+  const handleOpenSlip = (slip: Slip) => {
     setMenuSlip(null);
-    if (busySlipIds.has(slip.id)) return;
-    markSlipBusy(slip.id, true);
-    try {
-      const buf = await getVerifiedSlipBytes(slip);
-      const url = createTrackedSlipBlobUrl(buf);
-      window.open(url, '_blank', 'noopener,noreferrer');
-      window.setTimeout(() => {
-        revokeTrackedSlipBlobUrl(url);
-      }, 60_000);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not open slip.';
-      showToast(msg);
-    } finally {
-      markSlipBusy(slip.id, false);
-    }
+    enqueueSlipFetch(slip.id, { thenOpen: true });
   };
 
   const handleToggleOffline = async (slip: Slip) => {
     setMenuSlip(null);
-    if (busySlipIds.has(slip.id)) return;
-    markSlipBusy(slip.id, true);
-    try {
-      if (cachedIds.has(slip.id)) {
-        await evictSlipBytesLocal(slip.id);
-        showToast('Removed offline copy');
-      } else {
-        await getVerifiedSlipBytes(slip);
-        showToast('Saved for offline use');
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not update offline copy.';
-      showToast(msg);
-    } finally {
-      markSlipBusy(slip.id, false);
+    if (cachedIds.has(slip.id)) {
+      await evictSlipBytesLocal(slip.id);
+      clearSlipFetchRowState(slip.id);
+      showToast('Removed offline copy');
+      return;
     }
+    const state = fetchStates.get(slip.id);
+    if (state?.status === 'queued') {
+      cancelSlipFetch(slip.id);
+      return;
+    }
+    if (state?.status === 'downloading') {
+      return;
+    }
+    enqueueSlipFetch(slip.id, { thenDownload: false });
   };
 
   const handleConfirmEditMonth = async () => {
@@ -434,6 +374,7 @@ export function SlipsPage() {
   const handleConfirmDelete = async () => {
     if (!deleteSlipTarget) return;
     try {
+      clearSlipFetchRowState(deleteSlipTarget.id);
       await deleteSlipLocal(deleteSlipTarget.id);
       setDeleteSlipTarget(null);
       showToast('Salary slip deleted');
@@ -622,12 +563,18 @@ export function SlipsPage() {
               <Card padded={false} className="divide-y divide-border-subtle overflow-hidden">
                 {yearSlips.map((slip) => {
                   const isCached = cachedIds.has(slip.id);
-                  const isBusy = busySlipIds.has(slip.id);
+                  const fetchState = fetchStates.get(slip.id);
+                  const fetchStatus = fetchState?.status ?? (isCached ? 'done' : 'idle');
+                  const isQueued = fetchStatus === 'queued';
+                  const isDownloading = fetchStatus === 'downloading';
+                  const isFailed = fetchStatus === 'failed';
+                  const downloadDisabled = isDownloading && Boolean(fetchState?.thenDownload);
 
                   return (
                     <div
                       key={slip.id}
                       data-testid={`slip-row-${slip.id}`}
+                      data-fetch-status={fetchStatus}
                       className="flex items-center justify-between gap-2 px-3.5 py-3"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -643,6 +590,18 @@ export function SlipsPage() {
                             <Badge tone="neutral" className="text-[11px]">
                               {sourceLabel(slip.source)}
                             </Badge>
+                            {isQueued ? (
+                              <button
+                                type="button"
+                                data-testid={`slip-queued-badge-${slip.id}`}
+                                onClick={() => cancelSlipFetch(slip.id)}
+                                title="Tap to cancel queued download"
+                                className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-semibold text-ink-secondary paisa-press cursor-pointer"
+                              >
+                                <Clock className="h-3 w-3" aria-hidden="true" />
+                                <span>Queued</span>
+                              </button>
+                            ) : null}
                           </div>
 
                           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-muted">
@@ -654,12 +613,37 @@ export function SlipsPage() {
                             <span aria-hidden="true">·</span>
                             <span
                               className="inline-flex shrink-0 items-center gap-1"
-                              title={isCached ? 'Cached offline on this device' : 'Stored in Google Drive'}
+                              title={
+                                isCached
+                                  ? 'Cached offline on this device'
+                                  : isQueued
+                                    ? 'Queued for download'
+                                    : isDownloading
+                                      ? 'Downloading'
+                                      : isFailed
+                                        ? fetchState?.error || 'Download failed'
+                                        : 'Stored in Google Drive'
+                              }
                             >
                               {isCached ? (
                                 <CheckCircle2
                                   className="h-3 w-3 text-income"
                                   aria-label="Available offline"
+                                />
+                              ) : isQueued ? (
+                                <Clock
+                                  className="h-3 w-3 text-ink-muted"
+                                  aria-label="Queued"
+                                />
+                              ) : isDownloading ? (
+                                <Loader2
+                                  className="h-3 w-3 text-brand motion-safe:animate-spin"
+                                  aria-label="Downloading"
+                                />
+                              ) : isFailed ? (
+                                <RotateCcw
+                                  className="h-3 w-3 text-expense"
+                                  aria-label="Download failed"
                                 />
                               ) : (
                                 <Cloud
@@ -669,27 +653,54 @@ export function SlipsPage() {
                               )}
                             </span>
                           </div>
+
+                          {isFailed && fetchState?.error ? (
+                            <p
+                              data-testid={`slip-error-${slip.id}`}
+                              className="mt-0.5 truncate text-[11px] font-semibold text-expense"
+                            >
+                              {fetchState.error}
+                            </p>
+                          ) : null}
                         </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-0.5">
                         <button
                           type="button"
-                          disabled={isBusy}
-                          aria-busy={isBusy}
+                          disabled={downloadDisabled}
+                          aria-busy={isDownloading}
                           data-testid={`slip-download-${slip.id}`}
-                          onClick={() => void handleDownloadSlip(slip)}
+                          onClick={() => handleDownloadTap(slip)}
                           aria-label={
-                            isBusy
+                            isDownloading
                               ? `Downloading ${formatMonthYear(slip.month)} slip`
-                              : `Download ${formatMonthYear(slip.month)} slip`
+                              : isQueued
+                                ? fetchState?.thenDownload
+                                  ? `Cancel queued download for ${formatMonthYear(slip.month)} slip`
+                                  : `Download ${formatMonthYear(slip.month)} slip when ready`
+                                : isFailed
+                                  ? `Retry download for ${formatMonthYear(slip.month)} slip`
+                                  : `Download ${formatMonthYear(slip.month)} slip`
                           }
                           className="flex h-11 w-11 items-center justify-center rounded-xl text-brand paisa-hover-muted paisa-press cursor-pointer disabled:opacity-50"
                         >
-                          {isBusy ? (
+                          {isDownloading ? (
                             <Loader2
                               data-testid={`slip-download-spinner-${slip.id}`}
-                              className="h-4.5 w-4.5 animate-spin"
+                              className="h-4.5 w-4.5 motion-safe:animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : isQueued ? (
+                            <Clock
+                              data-testid={`slip-download-queued-${slip.id}`}
+                              className="h-4.5 w-4.5 text-ink-secondary"
+                              aria-hidden="true"
+                            />
+                          ) : isFailed ? (
+                            <RotateCcw
+                              data-testid={`slip-download-retry-${slip.id}`}
+                              className="h-4.5 w-4.5 text-expense"
                               aria-hidden="true"
                             />
                           ) : (
@@ -699,14 +710,13 @@ export function SlipsPage() {
 
                         <button
                           type="button"
-                          disabled={isBusy}
                           data-testid={`slip-menu-${slip.id}`}
                           onClick={() => {
                             setRenderedMenuSlip(slip);
                             setMenuSlip(slip);
                           }}
                           aria-label={`More actions for ${formatMonthYear(slip.month)} slip`}
-                          className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted paisa-press cursor-pointer disabled:opacity-50"
+                          className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
                         >
                           <MoreVertical className="h-4.5 w-4.5" aria-hidden="true" />
                         </button>
@@ -863,7 +873,7 @@ export function SlipsPage() {
               <button
                 type="button"
                 data-testid="slip-action-open"
-                onClick={() => void handleOpenSlip(renderedMenuSlip)}
+                onClick={() => handleOpenSlip(renderedMenuSlip)}
                 className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
               >
                 <ExternalLink className="h-4 w-4 text-ink-muted" aria-hidden="true" />
@@ -897,7 +907,13 @@ export function SlipsPage() {
                   <span>Available offline</span>
                 </span>
                 <span className="text-xs font-semibold text-ink-muted">
-                  {cachedIds.has(renderedMenuSlip.id) ? 'On' : 'Off'}
+                  {cachedIds.has(renderedMenuSlip.id)
+                    ? 'On'
+                    : fetchStates.get(renderedMenuSlip.id)?.status === 'queued'
+                      ? 'Queued (tap to cancel)'
+                      : fetchStates.get(renderedMenuSlip.id)?.status === 'downloading'
+                        ? 'Downloading…'
+                        : 'Off'}
                 </span>
               </button>
 
