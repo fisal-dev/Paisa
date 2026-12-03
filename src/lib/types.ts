@@ -40,7 +40,29 @@ export interface RecurringRule {
   lastGenerated: string; // YYYY-MM or empty string
 }
 
-export type OutboxTable = 'entries' | 'categories' | 'recurring';
+export type SlipSource = 'manual' | 'share' | 'email';
+
+export interface Slip {
+  id: string;
+  month: string; // YYYY-MM
+  fileName: string;
+  driveFileId: string;
+  size: number; // bytes
+  sha256: string; // 64-char lowercase hex
+  source: SlipSource;
+  receivedAt: string; // ISO datetime
+  updatedAt: string; // ISO datetime
+  deleted: boolean;
+  syncedAt?: string;
+}
+
+export type OutboxTable =
+  | 'entries'
+  | 'categories'
+  | 'recurring'
+  | 'slipUpload'
+  | 'slipUpdate'
+  | 'slipDelete';
 
 export interface OutboxRow {
   seq?: number; // Auto-increment primary key (++seq)
@@ -149,6 +171,62 @@ export interface GenerateRecurringResult {
   skipped: number;
 }
 
+export interface UploadSlipPayload {
+  id: string;
+  month: string;
+  fileName: string;
+  size: number;
+  sha256: string;
+  source: SlipSource;
+  receivedAt: string;
+  dataBase64: string;
+}
+
+export interface UploadSlipResult {
+  slip: Slip;
+}
+
+export interface ListSlipsPayload {
+  since?: string;
+}
+
+export interface ListSlipsResult {
+  slips: Slip[];
+}
+
+export interface GetSlipPayload {
+  id: string;
+}
+
+export interface GetSlipResult {
+  dataBase64: string;
+  sha256: string;
+  size: number;
+  fileName: string;
+}
+
+export interface UpdateSlipPayload {
+  id: string;
+  month: string;
+}
+
+export interface UpdateSlipResult {
+  slip: Slip;
+}
+
+export interface DeleteSlipPayload {
+  id: string;
+}
+
+export interface DeleteSlipResult {
+  id: string;
+}
+
+export interface ImportSlipsNowResult {
+  imported: number;
+  skipped: number;
+}
+
 export interface ApiActionMap {
   warm: {
     payload: Record<string, never>;
@@ -189,6 +267,30 @@ export interface ApiActionMap {
   generateRecurring: {
     payload: Record<string, never>;
     response: GenerateRecurringResult;
+  };
+  uploadSlip: {
+    payload: UploadSlipPayload;
+    response: UploadSlipResult;
+  };
+  listSlips: {
+    payload: ListSlipsPayload;
+    response: ListSlipsResult;
+  };
+  getSlip: {
+    payload: GetSlipPayload;
+    response: GetSlipResult;
+  };
+  updateSlip: {
+    payload: UpdateSlipPayload;
+    response: UpdateSlipResult;
+  };
+  deleteSlip: {
+    payload: DeleteSlipPayload;
+    response: DeleteSlipResult;
+  };
+  importSlipsNow: {
+    payload: Record<string, never>;
+    response: ImportSlipsNowResult;
   };
 }
 

@@ -412,6 +412,9 @@ export function SettingsPage() {
             <ChevronRight className="h-4 w-4 shrink-0 text-expense/70" aria-hidden="true" />
           </button>
         </Card>
+        <p className="px-1 text-[11px] leading-relaxed text-ink-muted">
+          Salary slips are stored in your private Google Drive (same trust level as your Sheet) and encrypted with your data key on this device.
+        </p>
       </section>
 
       {/* About Section */}

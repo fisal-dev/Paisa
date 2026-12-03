@@ -7,7 +7,14 @@ import type {
   BatchUpsertResult,
   ChangeDevicePinData,
   ChangeDevicePinPayload,
+  DeleteSlipPayload,
+  DeleteSlipResult,
   GenerateRecurringResult,
+  GetSlipPayload,
+  GetSlipResult,
+  ImportSlipsNowResult,
+  ListSlipsPayload,
+  ListSlipsResult,
   PingData,
   PullData,
   RegisterDeviceData,
@@ -16,10 +23,15 @@ import type {
   RevokeDevicePayload,
   UnlockDeviceData,
   UnlockDevicePayload,
+  UpdateSlipPayload,
+  UpdateSlipResult,
+  UploadSlipPayload,
+  UploadSlipResult,
   VerifyKeyData,
 } from './types';
 
 export const API_TIMEOUT_MS = 15_000;
+export const SLIP_TRANSFER_TIMEOUT_MS = 60_000;
 
 export interface ApiCredentials {
   apiUrl: string;
@@ -113,7 +125,11 @@ export async function post<TAction extends ApiAction>(
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timeoutMs =
+    action === 'uploadSlip' || action === 'getSlip'
+      ? SLIP_TRANSFER_TIMEOUT_MS
+      : API_TIMEOUT_MS;
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -238,5 +254,46 @@ export const api = {
     credentials?: ApiCredentials
   ): Promise<{ data: GenerateRecurringResult; serverTime: string }> {
     return post('generateRecurring', {}, credentials);
+  },
+
+  uploadSlip(
+    payload: UploadSlipPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: UploadSlipResult; serverTime: string }> {
+    return post('uploadSlip', payload, credentials);
+  },
+
+  listSlips(
+    payload?: ListSlipsPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: ListSlipsResult; serverTime: string }> {
+    return post('listSlips', payload ?? {}, credentials);
+  },
+
+  getSlip(
+    payload: GetSlipPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: GetSlipResult; serverTime: string }> {
+    return post('getSlip', payload, credentials);
+  },
+
+  updateSlip(
+    payload: UpdateSlipPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: UpdateSlipResult; serverTime: string }> {
+    return post('updateSlip', payload, credentials);
+  },
+
+  deleteSlip(
+    payload: DeleteSlipPayload,
+    credentials?: ApiCredentials
+  ): Promise<{ data: DeleteSlipResult; serverTime: string }> {
+    return post('deleteSlip', payload, credentials);
+  },
+
+  importSlipsNow(
+    credentials?: ApiCredentials
+  ): Promise<{ data: ImportSlipsNowResult; serverTime: string }> {
+    return post('importSlipsNow', {}, credentials);
   },
 };

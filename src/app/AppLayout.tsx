@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { AlertTriangle, BarChart3, Home, Plus, Settings } from 'lucide-react';
+import { AlertTriangle, BarChart3, FileText, Home, Plus, Settings } from 'lucide-react';
 import { BrandMark, cn } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
@@ -20,12 +20,14 @@ interface NavTab {
 const NAV_TABS: readonly NavTab[] = [
   { to: '/', label: 'Home', end: true, icon: Home },
   { to: '/year', label: 'Year', icon: BarChart3 },
+  { to: '/slips', label: 'Slips', icon: FileText },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 function getActiveTabIndex(pathname: string): number {
   if (pathname.startsWith('/year')) return 1;
-  if (pathname.startsWith('/settings')) return 2;
+  if (pathname.startsWith('/slips')) return 2;
+  if (pathname.startsWith('/settings')) return 3;
   return 0;
 }
 
@@ -164,14 +166,14 @@ function AppShell() {
             paddingBottom: 'var(--safe-bottom)',
           }}
         >
-          <div className="relative grid h-16 grid-cols-3 items-center px-2">
+          <div className="relative grid h-16 grid-cols-4 items-center px-1.5 min-[360px]:px-2">
             {/* Sliding active pill indicator (--dur-base ease-out) */}
             <div
               aria-hidden="true"
-              className="paisa-tab-pill pointer-events-none absolute top-[10px] left-2 flex w-[calc((100%-1rem)/3)] justify-center"
+              className="paisa-tab-pill pointer-events-none absolute top-[10px] left-1.5 flex w-[calc((100%-0.75rem)/4)] justify-center min-[360px]:left-2 min-[360px]:w-[calc((100%-1rem)/4)]"
               style={{ transform: `translateX(${activeTabIndex * 100}%)` }}
             >
-              <span className="h-7 w-12 rounded-full bg-brand-soft" />
+              <span className="h-7 w-11 rounded-full bg-brand-soft min-[360px]:w-12" />
             </div>
 
             {NAV_TABS.map(({ to, label, end, icon: Icon }) => (
@@ -181,7 +183,7 @@ function AppShell() {
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'relative z-10 flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold paisa-press cursor-pointer',
+                    'relative z-10 flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold paisa-press cursor-pointer',
                     isActive ? 'text-brand' : 'text-ink-muted'
                   )
                 }
@@ -191,13 +193,13 @@ function AppShell() {
                     <span
                       key={isActive ? 'active' : 'idle'}
                       className={cn(
-                        'flex h-7 w-12 items-center justify-center',
+                        'flex h-7 w-11 items-center justify-center min-[360px]:w-12',
                         isActive && 'paisa-tab-icon-pop'
                       )}
                     >
                       <Icon className="h-5 w-5" aria-hidden="true" />
                     </span>
-                    <span>{label}</span>
+                    <span className="leading-none">{label}</span>
                   </>
                 )}
               </NavLink>

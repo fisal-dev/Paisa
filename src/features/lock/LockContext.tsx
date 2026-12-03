@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { purgeSharedSlipsCache } from '@/features/slips/shareTarget';
 import { isStoreUnlocked, lockEncryptedStore } from '@/lib/db';
 import { getDeviceRecord } from '@/lib/deviceRecord';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
@@ -59,6 +60,7 @@ export function LockProvider({ children }: { children: ReactNode }) {
       setStatus(isDeviceConfigured() ? 'locked' : 'setup');
     });
     lockEncryptedStore();
+    void purgeSharedSlipsCache();
   }, []);
 
   // Immediate privacy cover on visibilitychange / pagehide + 60s background auto-lock

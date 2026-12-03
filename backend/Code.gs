@@ -40,12 +40,26 @@ const SCHEMAS = {
     'lastGenerated',
   ],
   Settings: ['key', 'value'],
+  Slips: [
+    'id',
+    'month',
+    'fileName',
+    'driveFileId',
+    'size',
+    'sha256',
+    'source',
+    'receivedAt',
+    'updatedAt',
+    'deleted',
+    'syncedAt',
+  ],
 };
 
 // Columns forced to plain-text ('@') format so Sheets never auto-converts dates/months
 const TEXT_FORMAT_COLUMNS = {
   Entries: ['date', 'createdAt', 'updatedAt', 'syncedAt'],
   Recurring: ['startMonth', 'endMonth', 'lastGenerated'],
+  Slips: ['month', 'receivedAt', 'updatedAt', 'syncedAt'],
 };
 
 const SEED_CATEGORIES = [
@@ -77,10 +91,21 @@ const DEVICE_PROP_PREFIX = 'device:';
 const DEVICE_MAX_FAILS = 5;
 const DEVICE_COOLDOWN_MS = 2000; // 2 seconds after a wrong PIN
 const MIN_STRONG_KEY_LEN = 32;
-const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB for all standard actions
+const MAX_UPLOAD_SLIP_BODY_BYTES = 14 * 1024 * 1024; // 14 MB base64 ONLY for uploadSlip
+const MAX_SLIP_BYTES = 10 * 1024 * 1024; // 10 MB raw PDF max
+const SLIPS_FOLDER_NAME = 'Paisa Salary Slips';
+const SLIPS_FOLDER_ID_PROP = 'slipsFolderId';
+const SLIP_EMAIL_QUERY_PROP = 'slipEmailQuery';
+const SLIP_SEEN_MSG_IDS_PROP = 'slipSeenMessageIds';
+const SLIP_LAST_IMPORT_PROP = 'lastSlipImportAt';
+const SLIP_IMPORT_COOLDOWN_MS = 60 * 1000; // 1 minute rate limit for importSlipsNow
+const SLIP_SEEN_MAX = 500;
+const DEFAULT_SLIP_EMAIL_QUERY = 'subject:"Cha-ching" (from:razorpay.com OR from:adx-clerator.com)';
 const MAX_ITEM_LEN = 500;
 const MAX_NOTE_LEN = 500;
 const MAX_CATEGORY_LEN = 60;
+const MAX_FILENAME_LEN = 180;
 const LOCK_TIMEOUT_MS = 30000;
 
 /* ============================================================================
@@ -93,14 +118,18 @@ function doPost(e) {
       return jsonError_('MISSING_BODY');
     }
 
-    if (e.postData.contents.length > MAX_BODY_BYTES) {
+    const rawBody = e.postData.contents;
+    if (rawBody.length > MAX_UPLOAD_SLIP_BODY_BYTES) {
       return jsonError_('PAYLOAD_TOO_LARGE');
     }
 
     let body;
     try {
-      body = JSON.parse(e.postData.contents);
+      body = JSON.parse(rawBody);
     } catch (_err) {
+      if (rawBody.length > MAX_BODY_BYTES) {
+        return jsonError_('PAYLOAD_TOO_LARGE');
+      }
       return jsonError_('INVALID_JSON');
     }
 
@@ -109,6 +138,11 @@ function doPost(e) {
     }
 
     const action = String(body.action || '').trim();
+    // Enforce 1 MB cap for every action except uploadSlip (14 MB cap above)
+    if (action !== 'uploadSlip' && rawBody.length > MAX_BODY_BYTES) {
+      return jsonError_('PAYLOAD_TOO_LARGE');
+    }
+
     const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
     const serverTime = new Date().toISOString();
 
@@ -160,6 +194,24 @@ function doPost(e) {
         });
         return jsonOk_(result, serverTime);
       }
+
+      case 'uploadSlip':
+        return handleUploadSlip_(ss, payload, serverTime);
+
+      case 'listSlips':
+        return jsonOk_(handleListSlips_(ss, payload), serverTime);
+
+      case 'getSlip':
+        return handleGetSlip_(ss, payload, serverTime);
+
+      case 'updateSlip':
+        return handleUpdateSlip_(ss, payload, serverTime);
+
+      case 'deleteSlip':
+        return handleDeleteSlip_(ss, payload, serverTime);
+
+      case 'importSlipsNow':
+        return handleImportSlipsNow_(ss, serverTime);
 
       default:
         return jsonError_('UNKNOWN_ACTION');
@@ -1176,6 +1228,583 @@ function withScriptLock_(fn) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ============================================================================
+ * Salary Slips (Drive + Slips Tab + Gmail Auto-Import)
+ * ========================================================================== */
+
+const SLIP_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const SLIP_SHA256_RE = /^[a-f0-9]{64}$/;
+const SLIP_MONTH_NAMES = [
+  ['january', 'jan'],
+  ['february', 'feb'],
+  ['march', 'mar'],
+  ['april', 'apr'],
+  ['may', 'may'],
+  ['june', 'jun'],
+  ['july', 'jul'],
+  ['august', 'aug'],
+  ['september', 'sep', 'sept'],
+  ['october', 'oct'],
+  ['november', 'nov'],
+  ['december', 'dec'],
+];
+
+function isPdfBytes_(bytes) {
+  if (!bytes || bytes.length < 5) return false;
+  // %PDF- -> 0x25, 0x50, 0x44, 0x46, 0x2D
+  return (
+    bytes[0] === 37 &&
+    bytes[1] === 80 &&
+    bytes[2] === 68 &&
+    bytes[3] === 70 &&
+    bytes[4] === 45
+  );
+}
+
+function sha256HexBytes_(bytes) {
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
+  let hex = '';
+  for (let i = 0; i < digest.length; i++) {
+    const b = digest[i] < 0 ? digest[i] + 256 : digest[i];
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
+}
+
+function sanitiseDriveFileName_(name) {
+  const cleaned = String(name || 'slip.pdf')
+    .replace(/[/\\:*?"<>|\r\n]+/g, '_')
+    .trim()
+    .slice(0, MAX_FILENAME_LEN);
+  return cleaned || 'slip.pdf';
+}
+
+function normalizeSlipRow_(row) {
+  return {
+    id: String(row.id || '').trim(),
+    month: normalizeMonth_(row.month),
+    fileName: String(row.fileName || '').trim(),
+    driveFileId: String(row.driveFileId || '').trim(),
+    size: Math.max(0, Math.floor(toNumber_(row.size, 0))),
+    sha256: String(row.sha256 || '').trim().toLowerCase(),
+    source:
+      row.source === 'share' || row.source === 'email' ? String(row.source) : 'manual',
+    receivedAt: normalizeIso_(row.receivedAt),
+    updatedAt: normalizeIso_(row.updatedAt),
+    deleted: toBoolean_(row.deleted),
+    syncedAt: normalizeIso_(row.syncedAt),
+  };
+}
+
+function getOrCreateSlipsFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const savedId = String(props.getProperty(SLIPS_FOLDER_ID_PROP) || '').trim();
+  if (savedId) {
+    try {
+      const existing = DriveApp.getFolderById(savedId);
+      if (existing && !existing.isTrashed()) {
+        return existing;
+      }
+    } catch (_err) {
+      // Folder missing or trashed; create a new private folder below
+    }
+  }
+
+  // Never set sharing; stays private in user's Drive
+  const folder = DriveApp.createFolder(SLIPS_FOLDER_NAME);
+  props.setProperty(SLIPS_FOLDER_ID_PROP, folder.getId());
+  return folder;
+}
+
+function handleUploadSlip_(ss, payload, serverTime) {
+  const id = String(payload.id || '').trim();
+  const month = String(payload.month || '').trim();
+  const fileName = String(payload.fileName || '').trim().slice(0, MAX_FILENAME_LEN);
+  const size = Math.floor(Number(payload.size));
+  const sha256 = String(payload.sha256 || '').trim().toLowerCase();
+  const source =
+    payload.source === 'share' || payload.source === 'email'
+      ? String(payload.source)
+      : 'manual';
+  const receivedAt = normalizeIso_(payload.receivedAt) || serverTime;
+  const dataBase64 = typeof payload.dataBase64 === 'string' ? payload.dataBase64.trim() : '';
+
+  if (
+    !id ||
+    id.length > 128 ||
+    !SLIP_MONTH_RE.test(month) ||
+    !fileName ||
+    !isFinite(size) ||
+    size <= 0 ||
+    size > MAX_SLIP_BYTES ||
+    !SLIP_SHA256_RE.test(sha256) ||
+    !dataBase64
+  ) {
+    return jsonError_('INVALID_PAYLOAD');
+  }
+
+  let bytes;
+  try {
+    bytes = Utilities.base64Decode(dataBase64);
+  } catch (_err) {
+    return jsonError_('INVALID_PDF');
+  }
+
+  if (!bytes || bytes.length !== size || !isPdfBytes_(bytes)) {
+    return jsonError_('INVALID_PDF');
+  }
+
+  const computedHash = sha256HexBytes_(bytes);
+  if (!constantTimeEquals_(computedHash, sha256)) {
+    return jsonError_('HASH_MISMATCH');
+  }
+
+  const row = withScriptLock_(function () {
+    const sheet = ensureSheet_(ss, 'Slips');
+    const existingList = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+
+    // Idempotent by id: retry returns existing row without duplicating Drive file
+    for (let i = 0; i < existingList.length; i++) {
+      if (existingList[i].id === id) {
+        return existingList[i];
+      }
+    }
+
+    const folder = getOrCreateSlipsFolder_();
+    const driveName = month + ' - ' + sanitiseDriveFileName_(fileName);
+    const blob = Utilities.newBlob(bytes, 'application/pdf', driveName);
+    const driveFile = folder.createFile(blob);
+
+    const newRow = {
+      id: id,
+      month: month,
+      fileName: fileName,
+      driveFileId: driveFile.getId(),
+      size: size,
+      sha256: sha256,
+      source: source,
+      receivedAt: receivedAt,
+      updatedAt: serverTime,
+      deleted: false,
+      syncedAt: serverTime,
+    };
+
+    existingList.push(newRow);
+    writeObjects_(sheet, SCHEMAS.Slips, existingList, TEXT_FORMAT_COLUMNS.Slips);
+    return newRow;
+  });
+
+  return jsonOk_({ slip: row }, serverTime);
+}
+
+function handleListSlips_(ss, payload) {
+  const since =
+    payload && typeof payload.since === 'string' && payload.since.trim() !== ''
+      ? payload.since.trim()
+      : '';
+
+  const sheet = ensureSheet_(ss, 'Slips');
+  const allSlips = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+  const slips = since
+    ? allSlips.filter(function (row) {
+        const cursor = row.syncedAt || row.updatedAt;
+        return cursor && compareIso_(cursor, since) > 0;
+      })
+    : allSlips;
+
+  return { slips: slips };
+}
+
+function handleGetSlip_(ss, payload, serverTime) {
+  const id = String(payload.id || '').trim();
+  if (!id) return jsonError_('INVALID_PAYLOAD');
+
+  const sheet = ensureSheet_(ss, 'Slips');
+  const allSlips = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+  let match = null;
+  for (let i = 0; i < allSlips.length; i++) {
+    if (allSlips[i].id === id && !allSlips[i].deleted) {
+      match = allSlips[i];
+      break;
+    }
+  }
+
+  if (!match || !match.driveFileId) {
+    return jsonError_('NOT_FOUND');
+  }
+
+  let bytes;
+  try {
+    const file = DriveApp.getFileById(match.driveFileId);
+    if (!file || file.isTrashed()) {
+      return jsonError_('NOT_FOUND');
+    }
+    bytes = file.getBlob().getBytes();
+  } catch (_err) {
+    return jsonError_('NOT_FOUND');
+  }
+
+  return jsonOk_(
+    {
+      dataBase64: Utilities.base64Encode(bytes),
+      sha256: match.sha256,
+      size: match.size,
+      fileName: match.fileName,
+    },
+    serverTime
+  );
+}
+
+function handleUpdateSlip_(ss, payload, serverTime) {
+  const id = String(payload.id || '').trim();
+  const month = String(payload.month || '').trim();
+  if (!id || !SLIP_MONTH_RE.test(month)) {
+    return jsonError_('INVALID_PAYLOAD');
+  }
+
+  const updated = withScriptLock_(function () {
+    const sheet = ensureSheet_(ss, 'Slips');
+    const allSlips = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+    let found = null;
+    for (let i = 0; i < allSlips.length; i++) {
+      if (allSlips[i].id === id && !allSlips[i].deleted) {
+        allSlips[i].month = month;
+        allSlips[i].updatedAt = serverTime;
+        allSlips[i].syncedAt = serverTime;
+        found = allSlips[i];
+        break;
+      }
+    }
+    if (found) {
+      writeObjects_(sheet, SCHEMAS.Slips, allSlips, TEXT_FORMAT_COLUMNS.Slips);
+    }
+    return found;
+  });
+
+  if (!updated) {
+    return jsonError_('NOT_FOUND');
+  }
+  return jsonOk_({ slip: updated }, serverTime);
+}
+
+function handleDeleteSlip_(ss, payload, serverTime) {
+  const id = String(payload.id || '').trim();
+  if (!id) return jsonError_('INVALID_PAYLOAD');
+
+  const deletedRow = withScriptLock_(function () {
+    const sheet = ensureSheet_(ss, 'Slips');
+    const allSlips = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+    let found = null;
+    for (let i = 0; i < allSlips.length; i++) {
+      if (allSlips[i].id === id) {
+        if (allSlips[i].driveFileId) {
+          try {
+            const file = DriveApp.getFileById(allSlips[i].driveFileId);
+            if (file && !file.isTrashed()) {
+              file.setTrashed(true);
+            }
+          } catch (_err) {
+            // Ignore already-trashed or missing Drive file
+          }
+        }
+        allSlips[i].deleted = true;
+        allSlips[i].updatedAt = serverTime;
+        allSlips[i].syncedAt = serverTime;
+        found = allSlips[i];
+        break;
+      }
+    }
+    if (found) {
+      writeObjects_(sheet, SCHEMAS.Slips, allSlips, TEXT_FORMAT_COLUMNS.Slips);
+    }
+    return found;
+  });
+
+  if (!deletedRow) {
+    return jsonError_('NOT_FOUND');
+  }
+  return jsonOk_({ id: id }, serverTime);
+}
+
+function handleImportSlipsNow_(ss, serverTime) {
+  const allowed = withPropLock_(function () {
+    const props = PropertiesService.getScriptProperties();
+    const nowMs = Date.now();
+    const lastMs = Number(props.getProperty(SLIP_LAST_IMPORT_PROP) || 0);
+    if (lastMs > 0 && nowMs - lastMs < SLIP_IMPORT_COOLDOWN_MS) {
+      return false;
+    }
+    props.setProperty(SLIP_LAST_IMPORT_PROP, String(nowMs));
+    return true;
+  });
+
+  if (!allowed) {
+    return jsonError_('RATE_LIMITED');
+  }
+
+  const result = importSlipsFromGmail_(ss);
+  return jsonOk_(result, serverTime);
+}
+
+/**
+ * Month detection order (Prompt 22 Addendum — RazorpayX payroll emails):
+ * 1. File name: first match of (\d{2})[-_.](\d{2})[-_.](\d{2,4}) as dd-mm-yy(yy)
+ *    (month 01-12, year 2000-2100).
+ * 2. Subject: month name (Jan-Dec, full or 3-letter) with optional year; if no year,
+ *    use email's IST year (or previous year if that month would be in the future).
+ * 3. Fallback: previous calendar month of the email's received date in IST.
+ * Never reads the email body.
+ */
+function detectSlipMonth_(fileName, subject, receivedDate) {
+  const nameStr = String(fileName || '');
+  const fnMatch = nameStr.match(/(\d{2})[-_.](\d{2})[-_.](\d{2,4})/);
+  if (fnMatch) {
+    const mm = parseInt(fnMatch[2], 10);
+    let yyyy = parseInt(fnMatch[3], 10);
+    if (fnMatch[3].length === 2) {
+      yyyy = 2000 + yyyy;
+    }
+    if (mm >= 1 && mm <= 12 && yyyy >= 2000 && yyyy <= 2100) {
+      return String(yyyy) + '-' + (mm < 10 ? '0' : '') + String(mm);
+    }
+  }
+
+  // Compute email's received year & month in IST
+  const dt = receivedDate && typeof receivedDate.getTime === 'function' && !isNaN(receivedDate.getTime())
+    ? receivedDate
+    : new Date();
+  const istYm = Utilities.formatDate(dt, TIMEZONE, 'yyyy-MM');
+  const istYear = parseInt(istYm.slice(0, 4), 10);
+  const istMonth = parseInt(istYm.slice(5, 7), 10);
+
+  const subjStr = String(subject || '').toLowerCase();
+  for (let mIdx = 0; mIdx < SLIP_MONTH_NAMES.length; mIdx++) {
+    const names = SLIP_MONTH_NAMES[mIdx];
+    const pattern = new RegExp('\\b(?:' + names.join('|') + ')\\b(?:[\\s\\-_,]+(\\d{4}))?', 'i');
+    const m = subjStr.match(pattern);
+    if (m) {
+      const detectedMonth = mIdx + 1;
+      let detectedYear = m[1] ? parseInt(m[1], 10) : istYear;
+      if (!m[1] && detectedMonth > istMonth) {
+        detectedYear = istYear - 1;
+      }
+      if (detectedYear >= 2000 && detectedYear <= 2100) {
+        return (
+          String(detectedYear) +
+          '-' +
+          (detectedMonth < 10 ? '0' : '') +
+          String(detectedMonth)
+        );
+      }
+    }
+  }
+
+  // Fallback: previous calendar month in IST
+  let prevYear = istYear;
+  let prevMonth = istMonth - 1;
+  if (prevMonth < 1) {
+    prevMonth = 12;
+    prevYear = istYear - 1;
+  }
+  return String(prevYear) + '-' + (prevMonth < 10 ? '0' : '') + String(prevMonth);
+}
+
+/**
+ * Daily trigger target (~7 AM IST) & manual importSlipsNow handler.
+ * Reads ONLY attachments, message date, and subject (never body).
+ * Never modifies, labels, archives, or deletes any email.
+ */
+function importSlipsFromGmail_(optSs) {
+  const props = PropertiesService.getScriptProperties();
+  const savedQuery = String(props.getProperty(SLIP_EMAIL_QUERY_PROP) || '').trim();
+  if (!savedQuery) {
+    return { imported: 0, skipped: 0 };
+  }
+
+  const fullQuery = 'newer_than:45d has:attachment filename:pdf ' + savedQuery;
+  const threads = GmailApp.search(fullQuery, 0, 50);
+  if (!threads || threads.length === 0) {
+    return { imported: 0, skipped: 0 };
+  }
+
+  // Time-driven triggers pass an event object as the first argument; only trust a real Spreadsheet.
+  const ss =
+    optSs && typeof optSs.getSheetByName === 'function'
+      ? optSs
+      : SpreadsheetApp.getActiveSpreadsheet();
+  ensureAllSheets_(ss);
+
+  return withScriptLock_(function () {
+    let seenIds = [];
+    try {
+      const rawSeen = props.getProperty(SLIP_SEEN_MSG_IDS_PROP);
+      if (rawSeen) {
+        const parsed = JSON.parse(rawSeen);
+        if (Array.isArray(parsed)) seenIds = parsed;
+      }
+    } catch (_err) {
+      seenIds = [];
+    }
+    const seenSet = Object.create(null);
+    for (let i = 0; i < seenIds.length; i++) {
+      seenSet[String(seenIds[i])] = true;
+    }
+
+    const sheet = ensureSheet_(ss, 'Slips');
+    const existingSlips = readObjects_(sheet, SCHEMAS.Slips, normalizeSlipRow_);
+    const activeHashes = Object.create(null);
+    for (let i = 0; i < existingSlips.length; i++) {
+      if (!existingSlips[i].deleted && existingSlips[i].sha256) {
+        activeHashes[existingSlips[i].sha256] = true;
+      }
+    }
+
+    let imported = 0;
+    let skipped = 0;
+    let dirty = false;
+    let seenDirty = false;
+    const serverTime = new Date().toISOString();
+    let folder = null;
+
+    for (let t = 0; t < threads.length; t++) {
+      const messages = threads[t].getMessages();
+      for (let m = 0; m < messages.length; m++) {
+        const msg = messages[m];
+        const msgId = String(msg.getId() || '');
+        if (!msgId || seenSet[msgId]) {
+          continue;
+        }
+
+        const subject = String(msg.getSubject() || '');
+        const msgDate = msg.getDate();
+        const receivedIso =
+          msgDate instanceof Date && !isNaN(msgDate.getTime())
+            ? msgDate.toISOString()
+            : serverTime;
+        const attachments = msg.getAttachments({ includeInlineImages: false });
+
+        for (let a = 0; a < attachments.length; a++) {
+          const att = attachments[a];
+          const origName = String(att.getName() || '').trim().slice(0, MAX_FILENAME_LEN);
+          const contentType = String(att.getContentType() || '').toLowerCase();
+          const isPdfMimeOrExt =
+            contentType.indexOf('application/pdf') !== -1 ||
+            origName.toLowerCase().slice(-4) === '.pdf';
+          if (!isPdfMimeOrExt) {
+            skipped++;
+            continue;
+          }
+
+          const bytes = att.getBytes();
+          if (!bytes || bytes.length === 0 || bytes.length > MAX_SLIP_BYTES || !isPdfBytes_(bytes)) {
+            skipped++;
+            continue;
+          }
+
+          const hash = sha256HexBytes_(bytes);
+          if (activeHashes[hash]) {
+            skipped++;
+            continue;
+          }
+
+          const month = detectSlipMonth_(origName, subject, msgDate);
+          if (!folder) {
+            folder = getOrCreateSlipsFolder_();
+          }
+          const driveName = month + ' - ' + sanitiseDriveFileName_(origName);
+          const blob = Utilities.newBlob(bytes, 'application/pdf', driveName);
+          const driveFile = folder.createFile(blob);
+
+          const slipId =
+            'slip_' +
+            Date.now().toString(36) +
+            '_' +
+            Math.floor(Math.random() * 1e6).toString(36);
+
+          existingSlips.push({
+            id: slipId,
+            month: month,
+            fileName: origName || 'salary-slip.pdf',
+            driveFileId: driveFile.getId(),
+            size: bytes.length,
+            sha256: hash,
+            source: 'email',
+            receivedAt: receivedIso,
+            updatedAt: serverTime,
+            deleted: false,
+            syncedAt: serverTime,
+          });
+          activeHashes[hash] = true;
+          imported++;
+          dirty = true;
+        }
+
+        seenSet[msgId] = true;
+        seenIds.push(msgId);
+        seenDirty = true;
+      }
+    }
+
+    if (dirty) {
+      writeObjects_(sheet, SCHEMAS.Slips, existingSlips, TEXT_FORMAT_COLUMNS.Slips);
+    }
+    if (seenDirty) {
+      if (seenIds.length > SLIP_SEEN_MAX) {
+        seenIds = seenIds.slice(seenIds.length - SLIP_SEEN_MAX);
+      }
+      props.setProperty(SLIP_SEEN_MSG_IDS_PROP, JSON.stringify(seenIds));
+    }
+
+    return { imported: imported, skipped: skipped };
+  });
+}
+
+/**
+ * Daily trigger target (no arguments, public so triggers can run it).
+ */
+function runSlipEmailImport() {
+  return importSlipsFromGmail_();
+}
+
+/**
+ * Run once by hand in Apps Script editor to save the Gmail search query
+ * (defaults to RazorpayX payroll query if omitted) and install the daily ~7 AM IST trigger.
+ */
+function setupSlipEmail(query) {
+  const q =
+    typeof query === 'string' && query.trim().length > 0
+      ? query.trim()
+      : DEFAULT_SLIP_EMAIL_QUERY;
+  PropertiesService.getScriptProperties().setProperty(SLIP_EMAIL_QUERY_PROP, q);
+
+  removeSlipEmailTrigger();
+
+  ScriptApp.newTrigger('runSlipEmailImport')
+    .timeBased()
+    .inTimezone(TIMEZONE)
+    .everyDays(1)
+    .atHour(7)
+    .nearMinute(0)
+    .create();
+
+  Logger.log('Slip email query saved and daily 07:00 IST trigger installed.');
+  return { ok: true, query: q };
+}
+
+/**
+ * Removes the daily Gmail slip import trigger.
+ */
+function removeSlipEmailTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    const handler = triggers[i].getHandlerFunction();
+    if (handler === 'runSlipEmailImport' || handler === 'importSlipsFromGmail_') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  return { ok: true };
 }
 
 function jsonOk_(data, serverTime) {

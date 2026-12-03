@@ -53,6 +53,9 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       preloadPrimaryFontPlugin(),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon.svg',
@@ -73,6 +76,19 @@ export default defineConfig(({ mode }) => {
           orientation: 'portrait',
           scope: '/',
           start_url: '/',
+          share_target: {
+            action: '/share-target',
+            method: 'POST',
+            enctype: 'multipart/form-data',
+            params: {
+              files: [
+                {
+                  name: 'slip',
+                  accept: ['application/pdf', '.pdf'],
+                },
+              ],
+            },
+          },
           icons: [
             {
               src: '/icons/icon-192.png',
@@ -100,7 +116,7 @@ export default defineConfig(({ mode }) => {
             },
           ],
         },
-        workbox: {
+        injectManifest: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           // Keep heavy on-click export libraries & PDF fonts out of initial precache; cache on first use
           globIgnores: [
@@ -111,27 +127,6 @@ export default defineConfig(({ mode }) => {
             '**/html2canvas*.js',
             '**/purify*.js',
             '**/index.es-*.js',
-          ],
-          navigateFallback: '/index.html',
-          cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com)\//,
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern: /\/assets\/(?:exceljs|jspdf|pdf-fonts)-.*\.js$|\/assets\/NotoSans-.*\.ttf$/,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'paisa-export-libs',
-                expiration: {
-                  maxEntries: 6,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-              },
-            },
           ],
         },
       }),

@@ -5,7 +5,9 @@ import {
   setRuntimeCredentials,
 } from './api';
 import {
+  decryptBytes,
   decryptJson,
+  encryptBytes,
   encryptJson,
   hmacRowKeyHex,
   type DataKeyBundle,
@@ -17,6 +19,8 @@ import type {
   MetaRecord,
   OutboxRow,
   RecurringRule,
+  Slip,
+  SlipSource,
 } from './types';
 
 export const ENCRYPTED_DB_NAME = 'paisa_enc';
@@ -41,9 +45,15 @@ export interface EncryptedOutboxRow {
   ct: string;
 }
 
+export interface EncryptedBinaryRow {
+  k: string;
+  iv: string;
+  ct: ArrayBuffer;
+}
+
 /**
  * Fully encrypted Dexie schema — ZERO secondary indexes, ZERO plaintext metadata.
- * - `entries`, `recurring`: `k` is the random client ID (`e_...`, `rec_...`).
+ * - `entries`, `recurring`, `slips`, `slipFiles`: `k` is the random client ID.
  * - `categories`, `meta`: `k` is `HMAC-SHA256(DK, name)` in hex.
  * - `outbox`: `seq` is auto-increment integer; full payload lives inside `ct`.
  */
@@ -53,6 +63,8 @@ export class PaisaEncryptedDatabase extends Dexie {
   recurring!: EntityTable<EncryptedRow, 'k'>;
   outbox!: EntityTable<EncryptedOutboxRow, 'seq'>;
   meta!: EntityTable<EncryptedRow, 'k'>;
+  slips!: EntityTable<EncryptedRow, 'k'>;
+  slipFiles!: EntityTable<EncryptedBinaryRow, 'k'>;
 
   constructor() {
     super(ENCRYPTED_DB_NAME);
@@ -63,6 +75,16 @@ export class PaisaEncryptedDatabase extends Dexie {
       recurring: 'k',
       outbox: '++seq',
       meta: 'k',
+    });
+
+    this.version(3).stores({
+      entries: 'k',
+      categories: 'k',
+      recurring: 'k',
+      outbox: '++seq',
+      meta: 'k',
+      slips: 'k',
+      slipFiles: 'k',
     });
   }
 }
@@ -80,14 +102,26 @@ const categoriesMap = new Map<string, Category>();
 const recurringMap = new Map<string, RecurringRule>();
 const outboxMap = new Map<number, OutboxRow>();
 const metaMap = new Map<string, string>();
+const slipsMap = new Map<string, Slip>();
+const cachedSlipIdsSet = new Set<string>();
 
 let entriesSnap: Entry[] = [];
 let categoriesSnap: Category[] = [];
 let recurringSnap: RecurringRule[] = [];
 let outboxSnap: OutboxRow[] = [];
+let slipsSnap: Slip[] = [];
+let cachedSlipIdsSnap: ReadonlySet<string> = new Set<string>();
 
 const storeListeners = new Set<() => void>();
 const localWriteListeners = new Set<() => void>();
+const lockCleanupListeners = new Set<() => void>();
+
+export function registerLockCleanup(fn: () => void): () => void {
+  lockCleanupListeners.add(fn);
+  return () => {
+    lockCleanupListeners.delete(fn);
+  };
+}
 
 function emitStoreChange(): void {
   for (const listener of storeListeners) {
@@ -111,6 +145,20 @@ function rebuildOutboxSnap(): void {
   outboxSnap = Array.from(outboxMap.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, row]) => row);
+}
+
+function rebuildSlipsSnap(): void {
+  slipsSnap = Array.from(slipsMap.values())
+    .filter((s) => !s.deleted)
+    .sort((a, b) => {
+      const m = b.month.localeCompare(a.month);
+      if (m !== 0) return m;
+      return b.receivedAt.localeCompare(a.receivedAt);
+    });
+}
+
+function rebuildCachedSlipIdsSnap(): void {
+  cachedSlipIdsSnap = new Set(cachedSlipIdsSet);
 }
 
 export function subscribeStore(listener: () => void): () => void {
@@ -157,26 +205,38 @@ function assertUnlocked(): DataKeyBundle {
  */
 export async function unlockEncryptedStore(dk: DataKeyBundle): Promise<void> {
   await encDb.open();
-  const [rawEntries, rawCategories, rawRecurring, rawOutbox, rawMeta] = await Promise.all([
+  const [
+    rawEntries,
+    rawCategories,
+    rawRecurring,
+    rawOutbox,
+    rawMeta,
+    rawSlips,
+    rawSlipFileKeys,
+  ] = await Promise.all([
     encDb.entries.toArray(),
     encDb.categories.toArray(),
     encDb.recurring.toArray(),
     encDb.outbox.orderBy('seq').toArray(),
     encDb.meta.toArray(),
+    encDb.slips.toArray(),
+    encDb.slipFiles.toCollection().primaryKeys(),
   ]);
 
-  const [decEntries, decCategories, decRecurring, decOutbox, decMeta] = await Promise.all([
-    Promise.all(rawEntries.map((r) => decryptJson<Entry>(dk.aesKey, r.iv, r.ct))),
-    Promise.all(rawCategories.map((r) => decryptJson<Category>(dk.aesKey, r.iv, r.ct))),
-    Promise.all(rawRecurring.map((r) => decryptJson<RecurringRule>(dk.aesKey, r.iv, r.ct))),
-    Promise.all(
-      rawOutbox.map(async (r) => {
-        const parsed = await decryptJson<OutboxRow>(dk.aesKey, r.iv, r.ct);
-        return { ...parsed, seq: r.seq };
-      })
-    ),
-    Promise.all(rawMeta.map((r) => decryptJson<MetaRecord>(dk.aesKey, r.iv, r.ct))),
-  ]);
+  const [decEntries, decCategories, decRecurring, decOutbox, decMeta, decSlips] =
+    await Promise.all([
+      Promise.all(rawEntries.map((r) => decryptJson<Entry>(dk.aesKey, r.iv, r.ct))),
+      Promise.all(rawCategories.map((r) => decryptJson<Category>(dk.aesKey, r.iv, r.ct))),
+      Promise.all(rawRecurring.map((r) => decryptJson<RecurringRule>(dk.aesKey, r.iv, r.ct))),
+      Promise.all(
+        rawOutbox.map(async (r) => {
+          const parsed = await decryptJson<OutboxRow>(dk.aesKey, r.iv, r.ct);
+          return { ...parsed, seq: r.seq };
+        })
+      ),
+      Promise.all(rawMeta.map((r) => decryptJson<MetaRecord>(dk.aesKey, r.iv, r.ct))),
+      Promise.all(rawSlips.map((r) => decryptJson<Slip>(dk.aesKey, r.iv, r.ct))),
+    ]);
 
   entriesMap.clear();
   for (const e of decEntries) entriesMap.set(e.id, e);
@@ -195,11 +255,21 @@ export async function unlockEncryptedStore(dk: DataKeyBundle): Promise<void> {
   metaMap.clear();
   for (const m of decMeta) metaMap.set(m.key, m.value);
 
+  slipsMap.clear();
+  for (const s of decSlips) slipsMap.set(s.id, s);
+
+  cachedSlipIdsSet.clear();
+  for (const k of rawSlipFileKeys) {
+    if (typeof k === 'string') cachedSlipIdsSet.add(k);
+  }
+
   activeKey = dk;
   rebuildEntriesSnap();
   rebuildCategoriesSnap();
   rebuildRecurringSnap();
   rebuildOutboxSnap();
+  rebuildSlipsSnap();
+  rebuildCachedSlipIdsSnap();
 
   const apiUrl = getDeviceRecord()?.apiUrl ?? '';
   const apiKey = metaMap.get(API_KEY_META_KEY) ?? '';
@@ -216,15 +286,26 @@ export async function unlockEncryptedStore(dk: DataKeyBundle): Promise<void> {
 export function lockEncryptedStore(): void {
   activeKey = null;
   clearRuntimeCredentials();
+  for (const cleanup of lockCleanupListeners) {
+    try {
+      cleanup();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
   entriesMap.clear();
   categoriesMap.clear();
   recurringMap.clear();
   outboxMap.clear();
   metaMap.clear();
+  slipsMap.clear();
+  cachedSlipIdsSet.clear();
   entriesSnap = [];
   categoriesSnap = [];
   recurringSnap = [];
   outboxSnap = [];
+  slipsSnap = [];
+  cachedSlipIdsSnap = new Set<string>();
   emitStoreChange();
 }
 
@@ -299,15 +380,30 @@ export function getMeta(key: string): string | undefined {
   return metaMap.get(key);
 }
 
+export function getAllSlips(): Slip[] {
+  assertUnlocked();
+  return slipsSnap;
+}
+
+export function getSlipById(id: string): Slip | undefined {
+  assertUnlocked();
+  return slipsMap.get(id);
+}
+
 // Referentially stable, non-throwing snapshot getters for React hooks so
 // locking never throws `LockedError` during render.
 const EMPTY_ENTRIES: Entry[] = Object.freeze([]) as unknown as Entry[];
 const EMPTY_CATEGORIES: Category[] = Object.freeze([]) as unknown as Category[];
 const EMPTY_RECURRING: RecurringRule[] = Object.freeze([]) as unknown as RecurringRule[];
+const EMPTY_SLIPS: Slip[] = Object.freeze([]) as unknown as Slip[];
+const EMPTY_SLIP_IDS: ReadonlySet<string> = new Set<string>();
 
 const entriesSnapshot = (): Entry[] => (activeKey ? entriesSnap : EMPTY_ENTRIES);
 const categoriesSnapshot = (): Category[] => (activeKey ? categoriesSnap : EMPTY_CATEGORIES);
 const recurringSnapshot = (): RecurringRule[] => (activeKey ? recurringSnap : EMPTY_RECURRING);
+const slipsSnapshot = (): Slip[] => (activeKey ? slipsSnap : EMPTY_SLIPS);
+const cachedSlipIdsSnapshot = (): ReadonlySet<string> =>
+  activeKey ? cachedSlipIdsSnap : EMPTY_SLIP_IDS;
 
 export function useEntries(): Entry[] {
   return useSyncExternalStore(subscribeStore, entriesSnapshot, entriesSnapshot);
@@ -319,6 +415,14 @@ export function useCategories(): Category[] {
 
 export function useRecurring(): RecurringRule[] {
   return useSyncExternalStore(subscribeStore, recurringSnapshot, recurringSnapshot);
+}
+
+export function useSlips(): Slip[] {
+  return useSyncExternalStore(subscribeStore, slipsSnapshot, slipsSnapshot);
+}
+
+export function useCachedSlipIds(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeStore, cachedSlipIdsSnapshot, cachedSlipIdsSnapshot);
 }
 
 
@@ -338,6 +442,10 @@ export function createEntryId(): string {
 
 export function createRecurringId(): string {
   return generateId('rec');
+}
+
+export function createSlipId(): string {
+  return generateId('slip');
 }
 
 /* ============================================================================
@@ -782,6 +890,238 @@ export async function applyPulledData(params: {
   if (params.entriesToPut.length > 0) rebuildEntriesSnap();
   if (params.categoriesToReplace) rebuildCategoriesSnap();
   if (params.recurringToReplace) rebuildRecurringSnap();
+  emitStoreChange();
+}
+
+/* ============================================================================
+ * Encrypted Salary Slips CRUD (metadata in `slips`, AES-GCM PDF bytes in `slipFiles`)
+ * ========================================================================== */
+
+export interface SaveSlipInput {
+  id?: string;
+  month: string;
+  fileName: string;
+  size: number;
+  sha256: string;
+  source: SlipSource;
+  receivedAt?: string;
+}
+
+/**
+ * Encrypts and stores a new slip + its exact PDF bytes locally and queues a `slipUpload` outbox item.
+ */
+export async function saveSlipLocal(
+  input: SaveSlipInput,
+  pdfBytes: ArrayBuffer
+): Promise<Slip> {
+  const dk = assertUnlocked();
+  const nowIso = new Date().toISOString();
+  const id = input.id?.trim() || createSlipId();
+
+  const slip: Slip = {
+    id,
+    month: input.month.trim(),
+    fileName: input.fileName.trim(),
+    driveFileId: '',
+    size: input.size,
+    sha256: input.sha256.toLowerCase(),
+    source: input.source,
+    receivedAt: input.receivedAt ?? nowIso,
+    updatedAt: nowIso,
+    deleted: false,
+  };
+
+  const outboxItem: OutboxRow = {
+    table: 'slipUpload',
+    rowId: slip.id,
+    updatedAt: nowIso,
+  };
+
+  const [encMeta, encFile, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, slip),
+    encryptBytes(dk.aesKey, pdfBytes),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction(
+    'rw',
+    [encDb.slips, encDb.slipFiles, encDb.outbox],
+    async () => {
+      await encDb.slips.put({ k: slip.id, ...encMeta });
+      await encDb.slipFiles.put({ k: slip.id, ...encFile });
+      return encDb.outbox.add(encOutbox);
+    }
+  );
+
+  slipsMap.set(slip.id, slip);
+  cachedSlipIdsSet.add(slip.id);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildSlipsSnap();
+  rebuildCachedSlipIdsSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return slip;
+}
+
+/** Updates a slip's month locally and queues `slipUpdate`. */
+export async function updateSlipMonthLocal(id: string, month: string): Promise<Slip | null> {
+  const dk = assertUnlocked();
+  const existing = slipsMap.get(id);
+  if (!existing || existing.deleted) return null;
+
+  const nowIso = new Date().toISOString();
+  const updated: Slip = {
+    ...existing,
+    month: month.trim(),
+    updatedAt: nowIso,
+  };
+  const outboxItem: OutboxRow = {
+    table: 'slipUpdate',
+    rowId: updated.id,
+    updatedAt: nowIso,
+  };
+
+  const [encMeta, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, updated),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction('rw', [encDb.slips, encDb.outbox], async () => {
+    await encDb.slips.put({ k: updated.id, ...encMeta });
+    return encDb.outbox.add(encOutbox);
+  });
+
+  slipsMap.set(updated.id, updated);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildSlipsSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return updated;
+}
+
+/** Marks a slip deleted locally, removes its cached encrypted bytes, and queues `slipDelete`. */
+export async function deleteSlipLocal(id: string): Promise<Slip | null> {
+  const dk = assertUnlocked();
+  const existing = slipsMap.get(id);
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  const updated: Slip = {
+    ...existing,
+    deleted: true,
+    updatedAt: nowIso,
+  };
+  const outboxItem: OutboxRow = {
+    table: 'slipDelete',
+    rowId: updated.id,
+    updatedAt: nowIso,
+  };
+
+  const [encMeta, encOutbox] = await Promise.all([
+    encryptJson(dk.aesKey, updated),
+    encryptJson(dk.aesKey, outboxItem),
+  ]);
+
+  const seq = await encDb.transaction(
+    'rw',
+    [encDb.slips, encDb.slipFiles, encDb.outbox],
+    async () => {
+      await encDb.slips.put({ k: updated.id, ...encMeta });
+      await encDb.slipFiles.delete(updated.id);
+      return encDb.outbox.add(encOutbox);
+    }
+  );
+
+  slipsMap.set(updated.id, updated);
+  cachedSlipIdsSet.delete(updated.id);
+  if (typeof seq === 'number') {
+    outboxMap.set(seq, { ...outboxItem, seq });
+  }
+  rebuildSlipsSnap();
+  rebuildCachedSlipIdsSnap();
+  rebuildOutboxSnap();
+  emitStoreChange();
+  notifyLocalWrite();
+  return updated;
+}
+
+/** Caches downloaded PDF bytes encrypted under DK for offline access. */
+export async function cacheSlipBytesLocal(id: string, pdfBytes: ArrayBuffer): Promise<void> {
+  const dk = assertUnlocked();
+  const encFile = await encryptBytes(dk.aesKey, pdfBytes);
+  await encDb.slipFiles.put({ k: id, ...encFile });
+  cachedSlipIdsSet.add(id);
+  rebuildCachedSlipIdsSnap();
+  emitStoreChange();
+}
+
+/** Reads and decrypts cached PDF bytes for a slip, or returns null if not cached locally. */
+export async function readSlipBytesLocal(id: string): Promise<ArrayBuffer | null> {
+  const dk = assertUnlocked();
+  const row = await encDb.slipFiles.get(id);
+  if (!row) return null;
+  return decryptBytes(dk.aesKey, row.iv, row.ct);
+}
+
+/** Evicts cached encrypted PDF bytes from local storage (used by "Available offline" toggle). */
+export async function evictSlipBytesLocal(id: string): Promise<void> {
+  assertUnlocked();
+  await encDb.slipFiles.delete(id);
+  cachedSlipIdsSet.delete(id);
+  rebuildCachedSlipIdsSnap();
+  emitStoreChange();
+}
+
+/** Applies pulled slip metadata rows and cursor updates atomically. */
+export async function applyPulledSlips(params: {
+  slipsToPut: readonly Slip[];
+  metaUpdates: readonly MetaRecord[];
+}): Promise<void> {
+  const dk = assertUnlocked();
+
+  const [encSlips, encMetas] = await Promise.all([
+    Promise.all(
+      params.slipsToPut.map(async (s) => ({
+        k: s.id,
+        ...(await encryptJson(dk.aesKey, s)),
+      }))
+    ),
+    Promise.all(
+      params.metaUpdates.map(async (m) => ({
+        k: await hmacRowKeyHex(dk.hmacKey, m.key),
+        ...(await encryptJson(dk.aesKey, m)),
+      }))
+    ),
+  ]);
+
+  const deletedIds = params.slipsToPut.filter((s) => s.deleted).map((s) => s.id);
+
+  await encDb.transaction('rw', [encDb.slips, encDb.slipFiles, encDb.meta], async () => {
+    if (encSlips.length > 0) {
+      await encDb.slips.bulkPut(encSlips);
+    }
+    if (deletedIds.length > 0) {
+      await encDb.slipFiles.bulkDelete(deletedIds);
+    }
+    if (encMetas.length > 0) {
+      await encDb.meta.bulkPut(encMetas);
+    }
+  });
+
+  for (const s of params.slipsToPut) {
+    slipsMap.set(s.id, s);
+    if (s.deleted) cachedSlipIdsSet.delete(s.id);
+  }
+  for (const m of params.metaUpdates) metaMap.set(m.key, m.value);
+
+  if (params.slipsToPut.length > 0) rebuildSlipsSnap();
+  if (deletedIds.length > 0) rebuildCachedSlipIdsSnap();
   emitStoreChange();
 }
 

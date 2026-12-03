@@ -261,3 +261,29 @@ export async function decryptJson<T>(
     zeroBytes(plainBytes);
   }
 }
+
+export async function sha256HexBytes(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export async function encryptBytes(
+  aesKey: CryptoKey,
+  buffer: ArrayBuffer
+): Promise<{ iv: string; ct: ArrayBuffer }> {
+  const iv = randomBytes(AES_GCM_IV_BYTES);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, buffer);
+  return {
+    iv: bytesToBase64(iv),
+    ct,
+  };
+}
+
+export async function decryptBytes(
+  aesKey: CryptoKey,
+  ivB64: string,
+  ct: ArrayBuffer
+): Promise<ArrayBuffer> {
+  const iv = base64ToBytes(ivB64);
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct);
+}
