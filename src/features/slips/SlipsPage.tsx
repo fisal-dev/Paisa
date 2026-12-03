@@ -20,7 +20,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Badge, Button, Card, cn } from '@/components/ui';
+import { Badge, Button, Card, cn, Portal } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { consumeSharedSlips } from '@/features/slips/shareTarget';
@@ -131,6 +131,7 @@ export function SlipsPage() {
   const lastOpenTriggeredAtRef = useRef(0);
   const pointerGestureRef = useRef<RowPointerGesture | null>(null);
   const pressTimerRef = useRef<number | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [pressedSlipId, setPressedSlipId] = useState<string | null>(null);
@@ -369,6 +370,41 @@ export function SlipsPage() {
     });
   };
 
+  const closeMenuSheet = useCallback((restoreFocus = true) => {
+    setMenuSlip(null);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        menuTriggerRef.current?.focus();
+      });
+    }
+  }, []);
+
+  // Close active Slips dialog on Escape
+  useEffect(() => {
+    const anyOpen =
+      deleteSlipTarget !== null ||
+      editMonthSlip !== null ||
+      menuSlip !== null ||
+      pendingQueue.length > 0;
+    if (!anyOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (deleteSlipTarget !== null) {
+        setDeleteSlipTarget(null);
+      } else if (editMonthSlip !== null) {
+        setEditMonthSlip(null);
+      } else if (menuSlip !== null) {
+        closeMenuSheet(true);
+      } else if (pendingQueue.length > 0 && !savingQueue) {
+        setPendingQueue([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteSlipTarget, editMonthSlip, menuSlip, pendingQueue.length, savingQueue, closeMenuSheet]);
+
   // Track recent scroll / touchmove timestamps for accidental-touch cooldown
   useEffect(() => {
     const markScrolled = () => {
@@ -490,8 +526,14 @@ export function SlipsPage() {
 
     if (isRowTapBlocked()) return;
 
-    const status = fetchStates.get(slip.id)?.status;
-    if (status === 'queued' || status === 'downloading') return;
+    const state = fetchStates.get(slip.id);
+    if (
+      state &&
+      !state.background &&
+      (state.status === 'queued' || state.status === 'downloading')
+    ) {
+      return;
+    }
 
     const now = nowMs();
     if (now - lastOpenTriggeredAtRef.current < OPEN_DEBOUNCE_MS) return;
@@ -509,7 +551,7 @@ export function SlipsPage() {
 
   const handleDownloadTap = (slip: Slip) => {
     const state = fetchStates.get(slip.id);
-    if (state?.status === 'queued') {
+    if (state?.status === 'queued' && !state.background) {
       if (state.thenDownload) {
         cancelSlipFetch(slip.id);
       } else {
@@ -518,7 +560,7 @@ export function SlipsPage() {
       }
       return;
     }
-    if (state?.status === 'downloading') {
+    if (state?.status === 'downloading' && !state.background) {
       if (!state.thenDownload) {
         enqueueSlipFetch(slip.id, { thenDownload: true });
       }
@@ -541,11 +583,11 @@ export function SlipsPage() {
       return;
     }
     const state = fetchStates.get(slip.id);
-    if (state?.status === 'queued') {
+    if (state?.status === 'queued' && !state.background) {
       cancelSlipFetch(slip.id);
       return;
     }
-    if (state?.status === 'downloading') {
+    if (state?.status === 'downloading' && !state.background) {
       return;
     }
     enqueueSlipFetch(slip.id, { thenDownload: false });
@@ -628,18 +670,20 @@ export function SlipsPage() {
 
       {/* Desktop drag-and-drop overlay */}
       {isDragging ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-6 backdrop-blur-[2px]"
-        >
-          <div className="flex w-full max-w-[380px] flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-brand bg-surface px-6 py-10 text-center shadow-lg">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand">
-              <Upload className="h-6 w-6" />
-            </span>
-            <p className="text-base font-bold text-ink-primary">Drop PDF salary slips</p>
-            <p className="text-xs text-ink-muted">Original bytes preserved · up to 10 MB each</p>
+        <Portal lockScroll={false}>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-6 backdrop-blur-[2px]"
+          >
+            <div className="flex w-full max-w-[380px] flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-brand bg-surface px-6 py-10 text-center shadow-lg">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+                <Upload className="h-6 w-6" />
+              </span>
+              <p className="text-base font-bold text-ink-primary">Drop PDF salary slips</p>
+              <p className="text-xs text-ink-muted">Original bytes preserved · up to 10 MB each</p>
+            </div>
           </div>
-        </div>
+        </Portal>
       ) : null}
 
       {/* Header */}
@@ -760,9 +804,17 @@ export function SlipsPage() {
                   const isCached = cachedIds.has(slip.id);
                   const linkedEntry = findLinkedEntryForSlip(slip, allEntries);
                   const fetchState = fetchStates.get(slip.id);
-                  const fetchStatus = fetchState?.status ?? (isCached ? 'done' : 'idle');
+                  const isBackground = Boolean(fetchState?.background);
+                  const fetchStatus = isBackground
+                    ? isCached
+                      ? 'done'
+                      : 'idle'
+                    : (fetchState?.status ?? (isCached ? 'done' : 'idle'));
                   const isQueued = fetchStatus === 'queued';
                   const isDownloading = fetchStatus === 'downloading';
+                  const isOpening = isDownloading && Boolean(fetchState?.thenOpen);
+                  const isBgDownloading =
+                    isBackground && fetchState?.status === 'downloading' && !isCached;
                   const isFailed = fetchStatus === 'failed';
                   const downloadDisabled = isDownloading && Boolean(fetchState?.thenDownload);
 
@@ -816,7 +868,7 @@ export function SlipsPage() {
                                 data-testid={`slip-error-${slip.id}`}
                                 className="mt-0.5 block truncate text-[11px] font-semibold text-expense"
                               >
-                                {fetchState.error}
+                                {fetchState.error} · Tap to retry
                               </span>
                             ) : null}
                           </span>
@@ -868,7 +920,8 @@ export function SlipsPage() {
                           <button
                             type="button"
                             data-testid={`slip-menu-${slip.id}`}
-                            onClick={() => {
+                            onClick={(e) => {
+                              menuTriggerRef.current = e.currentTarget;
                               setRenderedMenuSlip(slip);
                               setMenuSlip(slip);
                             }}
@@ -915,6 +968,17 @@ export function SlipsPage() {
                             <Clock className="h-3 w-3" aria-hidden="true" />
                             <span>Queued</span>
                           </button>
+                        ) : isOpening ? (
+                          <span
+                            data-testid={`slip-opening-${slip.id}`}
+                            className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-brand"
+                          >
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                            <span>Opening…</span>
+                          </span>
                         ) : (
                           <span
                             className="inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-muted"
@@ -935,7 +999,7 @@ export function SlipsPage() {
                               />
                             ) : isDownloading ? (
                               <Loader2
-                                className="h-3.5 w-3.5 text-brand motion-safe:animate-spin"
+                                className="h-3.5 w-3.5 text-brand animate-spin"
                                 aria-label="Downloading"
                               />
                             ) : isFailed ? (
@@ -945,7 +1009,12 @@ export function SlipsPage() {
                               />
                             ) : (
                               <Cloud
-                                className="h-3.5 w-3.5 text-ink-muted"
+                                className={cn(
+                                  'h-3.5 w-3.5',
+                                  isBgDownloading
+                                    ? 'text-brand/70 motion-safe:animate-pulse'
+                                    : 'text-ink-muted'
+                                )}
                                 aria-label="In cloud"
                               />
                             )}
@@ -963,332 +1032,358 @@ export function SlipsPage() {
 
       {/* Confirm Add Sheet */}
       {confirmPresence.mounted ? (
-        <div
-          data-testid="slip-confirm-sheet"
-          data-state={confirmPresence.visible ? 'open' : 'closed'}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm salary slip"
-          className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-        >
+        <Portal lockScroll={pendingQueue.length > 0}>
           <div
+            data-testid="slip-confirm-sheet"
             data-state={confirmPresence.visible ? 'open' : 'closed'}
-            className="paisa-responsive-dialog flex max-h-[85dvh] w-full max-w-[440px] flex-col rounded-t-2xl border border-border-subtle bg-surface p-5 shadow-xl sm:rounded-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm salary slip"
+            onClick={() => {
+              if (!savingQueue) setPendingQueue([]);
+            }}
+            className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
           >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-ink-primary">
-                  {pendingQueue.length === 1
-                    ? 'Save salary slip'
-                    : `Save ${pendingQueue.length} salary slips`}
-                </h2>
-                <p className="text-xs text-ink-muted">
-                  Confirm the pay month before saving
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Cancel"
-                onClick={() => setPendingQueue([])}
-                className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto py-1">
-              {pendingQueue.map((item) => (
-                <div
-                  key={item.key}
-                  className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-app p-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-ink-primary">
-                        {item.fileName}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-ink-muted tabular-money">
-                        {formatFileSize(item.size)} · {sourceLabel(item.source)}
-                      </p>
-                    </div>
-                    {pendingQueue.length > 1 ? (
-                      <button
-                        type="button"
-                        aria-label="Remove file"
-                        onClick={() => handleRemovePendingItem(item.key)}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted paisa-hover-muted cursor-pointer"
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-ink-secondary">Pay month</span>
-                    <input
-                      type="month"
-                      value={item.month}
-                      data-testid="slip-confirm-month"
-                      onChange={(e) => handleUpdatePendingMonth(item.key, e.target.value)}
-                      className="min-h-[40px] rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs font-semibold text-ink-primary focus:border-brand focus:outline-none"
-                    />
-                  </label>
+            <div
+              data-state={confirmPresence.visible ? 'open' : 'closed'}
+              onClick={(e) => e.stopPropagation()}
+              style={{ paddingBottom: 'calc(1.25rem + var(--safe-bottom))' }}
+              className="paisa-responsive-dialog flex max-h-[85dvh] w-full max-w-[440px] flex-col rounded-t-2xl border border-border-subtle bg-surface p-5 shadow-xl sm:rounded-2xl"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-ink-primary">
+                    {pendingQueue.length === 1
+                      ? 'Save salary slip'
+                      : `Save ${pendingQueue.length} salary slips`}
+                  </h2>
+                  <p className="text-xs text-ink-muted">
+                    Confirm the pay month before saving
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  aria-label="Cancel"
+                  onClick={() => setPendingQueue([])}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
 
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setPendingQueue([])}
-                disabled={savingQueue}
-                className="min-h-[44px]"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                data-testid="slip-confirm-save"
-                onClick={() => void handleSaveQueue()}
-                disabled={savingQueue || pendingQueue.length === 0}
-                className="min-h-[44px]"
-              >
-                {savingQueue
-                  ? 'Saving…'
-                  : pendingQueue.length === 1
-                    ? 'Save slip'
-                    : `Save ${pendingQueue.length} slips`}
-              </Button>
+              <div className="flex flex-1 flex-col gap-3 overflow-y-auto py-1">
+                {pendingQueue.map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-app p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-ink-primary">
+                          {item.fileName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-ink-muted tabular-money">
+                          {formatFileSize(item.size)} · {sourceLabel(item.source)}
+                        </p>
+                      </div>
+                      {pendingQueue.length > 1 ? (
+                        <button
+                          type="button"
+                          aria-label="Remove file"
+                          onClick={() => handleRemovePendingItem(item.key)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted paisa-hover-muted cursor-pointer"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink-secondary">Pay month</span>
+                      <input
+                        type="month"
+                        value={item.month}
+                        data-testid="slip-confirm-month"
+                        onChange={(e) => handleUpdatePendingMonth(item.key, e.target.value)}
+                        className="min-h-[40px] rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs font-semibold text-ink-primary focus:border-brand focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setPendingQueue([])}
+                  disabled={savingQueue}
+                  className="min-h-[44px]"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  data-testid="slip-confirm-save"
+                  onClick={() => void handleSaveQueue()}
+                  disabled={savingQueue || pendingQueue.length === 0}
+                  className="min-h-[44px]"
+                >
+                  {savingQueue
+                    ? 'Saving…'
+                    : pendingQueue.length === 1
+                      ? 'Save slip'
+                      : `Save ${pendingQueue.length} slips`}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        </Portal>
       ) : null}
 
       {/* Overflow Actions Sheet */}
       {menuPresence.mounted && renderedMenuSlip ? (
-        <div
-          data-state={menuPresence.visible ? 'open' : 'closed'}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Slip actions"
-          onClick={() => setMenuSlip(null)}
-          className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-        >
+        <Portal lockScroll={menuSlip !== null}>
           <div
+            data-testid="slip-actions-backdrop"
             data-state={menuPresence.visible ? 'open' : 'closed'}
-            onClick={(e) => e.stopPropagation()}
-            className="paisa-responsive-dialog w-full max-w-[400px] rounded-t-2xl border border-border-subtle bg-surface p-4 shadow-xl sm:rounded-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Slip actions"
+            onClick={() => closeMenuSheet(true)}
+            className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
           >
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-ink-primary">
-                  {formatMonthYear(renderedMenuSlip.month)}
-                </p>
-                <p className="truncate text-[11px] text-ink-muted">
-                  {renderedMenuSlip.fileName}
-                </p>
+            <div
+              data-testid="slip-actions-sheet"
+              data-state={menuPresence.visible ? 'open' : 'closed'}
+              onClick={(e) => e.stopPropagation()}
+              style={{ paddingBottom: 'calc(1rem + var(--safe-bottom))' }}
+              className="paisa-responsive-dialog w-full max-w-[400px] rounded-t-2xl border border-border-subtle bg-surface p-4 shadow-xl sm:rounded-2xl"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2 px-1">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-ink-primary">
+                    {formatMonthYear(renderedMenuSlip.month)}
+                  </p>
+                  <p className="truncate text-[11px] text-ink-muted">
+                    {renderedMenuSlip.fileName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  onClick={() => closeMenuSheet(true)}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted cursor-pointer"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                aria-label="Close menu"
-                onClick={() => setMenuSlip(null)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted paisa-hover-muted cursor-pointer"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
 
-            <div className="flex flex-col gap-1">
-              {(() => {
-                const menuLinked = findLinkedEntryForSlip(renderedMenuSlip, allEntries);
-                return menuLinked ? (
-                  <button
-                    type="button"
-                    data-testid="slip-action-open-entry"
-                    onClick={() => {
-                      setMenuSlip(null);
-                      openEditEntry(menuLinked);
-                    }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-income paisa-hover-muted paisa-press cursor-pointer"
-                  >
-                    <span className="flex items-center gap-3">
-                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                      <span>Entry already added</span>
-                    </span>
-                    <span className="text-xs font-bold">Open</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid="slip-action-add-entry"
-                    onClick={() => handleAddSalaryEntry(renderedMenuSlip)}
-                    className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-brand paisa-hover-muted paisa-press cursor-pointer"
-                  >
-                    <Wallet className="h-4 w-4" aria-hidden="true" />
-                    <span>Add salary entry</span>
-                  </button>
-                );
-              })()}
+              <div className="flex flex-col gap-1">
+                {(() => {
+                  const menuLinked = findLinkedEntryForSlip(renderedMenuSlip, allEntries);
+                  return menuLinked ? (
+                    <button
+                      type="button"
+                      data-testid="slip-action-open-entry"
+                      onClick={() => {
+                        closeMenuSheet(false);
+                        openEditEntry(menuLinked);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-income paisa-hover-muted paisa-press cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3">
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Entry already added</span>
+                      </span>
+                      <span className="text-xs font-bold">Open</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="slip-action-add-entry"
+                      onClick={() => handleAddSalaryEntry(renderedMenuSlip)}
+                      className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-brand paisa-hover-muted paisa-press cursor-pointer"
+                    >
+                      <Wallet className="h-4 w-4" aria-hidden="true" />
+                      <span>Add salary entry</span>
+                    </button>
+                  );
+                })()}
 
-              <button
-                type="button"
-                data-testid="slip-action-open"
-                onClick={() => handleOpenSlip(renderedMenuSlip)}
-                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
-              >
-                <ExternalLink className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                <span>Open PDF</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="slip-action-open"
+                  onClick={() => handleOpenSlip(renderedMenuSlip)}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
+                >
+                  <ExternalLink className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  <span>Open PDF</span>
+                </button>
 
-              <button
-                type="button"
-                data-testid="slip-action-month"
-                onClick={() => {
-                  const target = renderedMenuSlip;
-                  setMenuSlip(null);
-                  setEditMonthValue(target.month);
-                  setRenderedEditSlip(target);
-                  setEditMonthSlip(target);
-                }}
-                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
-              >
-                <Calendar className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                <span>Change month</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="slip-action-month"
+                  onClick={() => {
+                    const target = renderedMenuSlip;
+                    closeMenuSheet(false);
+                    setEditMonthValue(target.month);
+                    setRenderedEditSlip(target);
+                    setEditMonthSlip(target);
+                  }}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
+                >
+                  <Calendar className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  <span>Change month</span>
+                </button>
 
-              <button
-                type="button"
-                data-testid="slip-action-offline"
-                onClick={() => void handleToggleOffline(renderedMenuSlip)}
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
-              >
-                <span className="flex items-center gap-3">
-                  <HardDrive className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                  <span>Available offline</span>
-                </span>
-                <span className="text-xs font-semibold text-ink-muted">
-                  {cachedIds.has(renderedMenuSlip.id)
-                    ? 'On'
-                    : fetchStates.get(renderedMenuSlip.id)?.status === 'queued'
-                      ? 'Queued (tap to cancel)'
-                      : fetchStates.get(renderedMenuSlip.id)?.status === 'downloading'
-                        ? 'Downloading…'
-                        : 'Off'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="slip-action-offline"
+                  onClick={() => void handleToggleOffline(renderedMenuSlip)}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink-primary paisa-hover-muted paisa-press cursor-pointer"
+                >
+                  <span className="flex items-center gap-3">
+                    <HardDrive className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                    <span>Available offline</span>
+                  </span>
+                  <span className="text-xs font-semibold text-ink-muted">
+                    {cachedIds.has(renderedMenuSlip.id)
+                      ? 'On'
+                      : fetchStates.get(renderedMenuSlip.id)?.status === 'queued' &&
+                          !fetchStates.get(renderedMenuSlip.id)?.background
+                        ? 'Queued (tap to cancel)'
+                        : fetchStates.get(renderedMenuSlip.id)?.status === 'downloading' &&
+                            !fetchStates.get(renderedMenuSlip.id)?.background
+                          ? 'Downloading…'
+                          : 'Off'}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                data-testid="slip-action-delete"
-                onClick={() => {
-                  const target = renderedMenuSlip;
-                  setMenuSlip(null);
-                  setRenderedDeleteSlip(target);
-                  setDeleteSlipTarget(target);
-                }}
-                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-expense paisa-hover-expense paisa-press cursor-pointer"
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="slip-action-delete"
+                  onClick={() => {
+                    const target = renderedMenuSlip;
+                    closeMenuSheet(false);
+                    setRenderedDeleteSlip(target);
+                    setDeleteSlipTarget(target);
+                  }}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-expense paisa-hover-expense paisa-press cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </Portal>
       ) : null}
 
       {/* Change Month Modal */}
       {editMonthPresence.mounted && renderedEditSlip ? (
-        <div
-          data-state={editMonthPresence.visible ? 'open' : 'closed'}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Change slip month"
-          className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
+        <Portal lockScroll={editMonthSlip !== null}>
           <div
+            data-testid="slip-edit-month-backdrop"
             data-state={editMonthPresence.visible ? 'open' : 'closed'}
-            className="paisa-responsive-dialog w-full max-w-[360px] rounded-2xl border border-border-subtle bg-surface p-5 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Change slip month"
+            onClick={() => setEditMonthSlip(null)}
+            className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           >
-            <h2 className="text-base font-bold text-ink-primary">Change pay month</h2>
-            <p className="mt-1 truncate text-xs text-ink-muted">
-              {renderedEditSlip.fileName}
-            </p>
+            <div
+              data-testid="slip-edit-month-dialog"
+              data-state={editMonthPresence.visible ? 'open' : 'closed'}
+              onClick={(e) => e.stopPropagation()}
+              className="paisa-responsive-dialog w-full max-w-[360px] rounded-2xl border border-border-subtle bg-surface p-5 shadow-xl"
+            >
+              <h2 className="text-base font-bold text-ink-primary">Change pay month</h2>
+              <p className="mt-1 truncate text-xs text-ink-muted">
+                {renderedEditSlip.fileName}
+              </p>
 
-            <input
-              type="month"
-              value={editMonthValue}
-              data-testid="slip-edit-month-input"
-              onChange={(e) => setEditMonthValue(e.target.value)}
-              className="mt-4 min-h-[44px] w-full rounded-xl border border-border-subtle bg-app px-3 py-2 font-mono text-sm font-semibold text-ink-primary focus:border-brand focus:outline-none"
-            />
+              <input
+                type="month"
+                value={editMonthValue}
+                data-testid="slip-edit-month-input"
+                onChange={(e) => setEditMonthValue(e.target.value)}
+                className="mt-4 min-h-[44px] w-full rounded-xl border border-border-subtle bg-app px-3 py-2 font-mono text-sm font-semibold text-ink-primary focus:border-brand focus:outline-none"
+              />
 
-            <div className="mt-4 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setEditMonthSlip(null)}
-                className="min-h-[44px]"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                data-testid="slip-edit-month-save"
-                onClick={() => void handleConfirmEditMonth()}
-                className="min-h-[44px]"
-              >
-                Save
-              </Button>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setEditMonthSlip(null)}
+                  className="min-h-[44px]"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  data-testid="slip-edit-month-save"
+                  onClick={() => void handleConfirmEditMonth()}
+                  className="min-h-[44px]"
+                >
+                  Save
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        </Portal>
       ) : null}
 
       {/* Delete Confirm Modal */}
       {deletePresence.mounted && renderedDeleteSlip ? (
-        <div
-          data-state={deletePresence.visible ? 'open' : 'closed'}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Delete salary slip"
-          className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
+        <Portal lockScroll={deleteSlipTarget !== null}>
           <div
+            data-testid="slip-delete-backdrop"
             data-state={deletePresence.visible ? 'open' : 'closed'}
-            className="paisa-responsive-dialog w-full max-w-[360px] rounded-2xl border border-border-subtle bg-surface p-5 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete salary slip"
+            onClick={() => setDeleteSlipTarget(null)}
+            className="paisa-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           >
-            <h2 className="text-base font-bold text-ink-primary">Delete salary slip?</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-              Removes it from this app and Google Drive.
-            </p>
-            <p className="mt-2 truncate rounded-lg bg-app px-2.5 py-2 text-xs font-semibold text-ink-primary">
-              {formatMonthYear(renderedDeleteSlip.month)} · {renderedDeleteSlip.fileName}
-            </p>
+            <div
+              data-testid="slip-delete-dialog"
+              data-state={deletePresence.visible ? 'open' : 'closed'}
+              onClick={(e) => e.stopPropagation()}
+              className="paisa-responsive-dialog w-full max-w-[360px] rounded-2xl border border-border-subtle bg-surface p-5 shadow-xl"
+            >
+              <h2 className="text-base font-bold text-ink-primary">Delete salary slip?</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+                Removes it from this app and Google Drive.
+              </p>
+              <p className="mt-2 truncate rounded-lg bg-app px-2.5 py-2 text-xs font-semibold text-ink-primary">
+                {formatMonthYear(renderedDeleteSlip.month)} · {renderedDeleteSlip.fileName}
+              </p>
 
-            <div className="mt-4 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setDeleteSlipTarget(null)}
-                className="min-h-[44px]"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                data-testid="slip-delete-confirm"
-                onClick={() => void handleConfirmDelete()}
-                className="min-h-[44px]"
-              >
-                Delete
-              </Button>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setDeleteSlipTarget(null)}
+                  className="min-h-[44px]"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  data-testid="slip-delete-confirm"
+                  onClick={() => void handleConfirmDelete()}
+                  className="min-h-[44px]"
+                >
+                  Delete
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
+        </Portal>
       ) : null}
     </div>
   );

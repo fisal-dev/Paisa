@@ -432,6 +432,7 @@
 }
 
 /* Bottom tab switching: directional 16px slide + crossfade (--dur-base) */
+/* Use `backwards` (not `both`) and `transform: none` so finished tabs leave no containing block. */
 @keyframes paisa-tab-from-right {
   from {
     opacity: 0;
@@ -439,7 +440,7 @@
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: none;
   }
 }
 
@@ -450,16 +451,16 @@
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: none;
   }
 }
 
 .paisa-tab-forward {
-  animation: paisa-tab-from-right var(--dur-base) var(--ease-out) both;
+  animation: paisa-tab-from-right var(--dur-base) var(--ease-out) backwards;
 }
 
 .paisa-tab-backward {
-  animation: paisa-tab-from-left var(--dur-base) var(--ease-out) both;
+  animation: paisa-tab-from-left var(--dur-base) var(--ease-out) backwards;
 }
 
 /* Active tab icon subtle scale pop (0.9 -> 1, --dur-fast) */

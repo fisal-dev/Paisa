@@ -56,10 +56,18 @@ let snapshot: SyncEngineSnapshot = {
 };
 
 const listeners = new Set<SyncListener>();
+const syncSuccessListeners = new Set<SyncListener>();
 let inFlightPromise: Promise<SyncRunResult> | null = null;
 let rerunRequested = false;
 let retryTimerId: number | null = null;
 let lastSyncSuccessAt = 0;
+
+export function subscribeSyncSuccess(listener: SyncListener): () => void {
+  syncSuccessListeners.add(listener);
+  return () => {
+    syncSuccessListeners.delete(listener);
+  };
+}
 
 export function isSyncInFlight(): boolean {
   return inFlightPromise !== null;
@@ -456,6 +464,14 @@ async function runSyncOnce(): Promise<SyncRunResult> {
       consecutiveFailures: 0,
       nextRetryAt: null,
     });
+
+    for (const listener of syncSuccessListeners) {
+      try {
+        listener();
+      } catch {
+        // Never break sync return on subscriber error
+      }
+    }
 
     return {
       ok: true,

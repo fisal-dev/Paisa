@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ChevronRight,
   Download,
+  FileText,
   Fingerprint,
   Info,
   KeyRound,
@@ -28,6 +29,10 @@ import { ConfirmPinModal } from '@/features/lock/ConfirmPinModal';
 import { ResetDeviceModal } from '@/features/lock/ResetDeviceModal';
 import { useLock } from '@/features/lock/LockContext';
 import { useQuickAdd } from '@/features/quickAdd/QuickAddContext';
+import {
+  getPreSaveSlipsEnabled,
+  setPreSaveSlipsEnabled,
+} from '@/features/slips/slipFetchQueue';
 import { useSync } from '@/features/sync/SyncContext';
 import { SyncedAgoText } from '@/features/sync/SyncedAgoText';
 import {
@@ -55,6 +60,7 @@ export function SettingsPage() {
   const [confirmBiometricOpen, setConfirmBiometricOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [preSaveSlips, setPreSaveSlips] = useState<boolean>(() => getPreSaveSlipsEnabled());
 
   const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -281,6 +287,55 @@ export function SettingsPage() {
               />
               <span>{isSyncing ? 'Syncing…' : 'Sync now'}</span>
             </Button>
+          </div>
+        </Card>
+      </section>
+
+      {/* Salary Slips Offline Pre-save */}
+      <section aria-label="Salary Slips" className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold text-ink-primary">Salary Slips</h2>
+        <Card padded={false} className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                <FileText className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink-primary">
+                  Pre-save latest payslips for offline
+                </p>
+                <p className="truncate text-xs text-ink-muted">
+                  Quietly caches the 3 newest slips on this device
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={preSaveSlips}
+              aria-label="Pre-save latest payslips for offline"
+              data-testid="presave-slips-toggle"
+              onClick={() => {
+                const next = !preSaveSlips;
+                setPreSaveSlips(next);
+                setPreSaveSlipsEnabled(next);
+              }}
+              className="flex h-11 w-14 shrink-0 items-center justify-end cursor-pointer"
+            >
+              <span
+                className={cn(
+                  'relative inline-flex h-7 w-12 items-center rounded-full p-1 transition-opacity duration-150',
+                  preSaveSlips ? 'bg-brand' : 'bg-border-strong'
+                )}
+              >
+                <span
+                  className="paisa-switch-knob h-5 w-5 rounded-full bg-white shadow-sm"
+                  style={{
+                    transform: preSaveSlips ? 'translateX(20px)' : 'translateX(0px)',
+                  }}
+                />
+              </span>
+            </button>
           </div>
         </Card>
       </section>

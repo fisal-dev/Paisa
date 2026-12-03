@@ -27,6 +27,7 @@ import {
   resetSyncEngineState,
   SAVE_SYNC_DEBOUNCE_MS,
   subscribeSyncEngine,
+  subscribeSyncSuccess,
   sync,
   SYNC_INTERVAL_MS,
   type SyncRunResult,
@@ -161,6 +162,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       }
     };
   }, [scheduleDebouncedTrigger]);
+
+  // Trigger silent background pre-save of newest slips after each successful sync
+  useEffect(() => {
+    if (lockStatus !== 'unlocked' || !isConfigured) return;
+    return subscribeSyncSuccess(() => {
+      void import('@/features/slips/slipFetchQueue')
+        .then((m) => m.scheduleBackgroundPreSave())
+        .catch(() => undefined);
+    });
+  }, [lockStatus, isConfigured]);
 
   // Run one sync on unlock, periodic 60s refresh while visible, and 1s after any local save
   useEffect(() => {
