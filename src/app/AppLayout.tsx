@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { AlertTriangle, BarChart3, FileText, Home, Plus, Settings } from 'lucide-react';
 import { BrandMark, cn } from '@/components/ui';
 import { useLock } from '@/features/lock/LockContext';
@@ -7,10 +7,15 @@ import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddConte
 import { UndoToast } from '@/features/quickAdd/UndoToast';
 import { getNewPayslipBannerItems } from '@/features/slips/slipSalaryHelpers';
 import { SyncBadge } from '@/features/sync/SyncBadge';
+import { currentMonthKeyIST, isValidMonthKey, shiftMonthKey } from '@/lib/dates';
 import { useDismissedSlipIds, useEntries, useSlips } from '@/lib/db';
 import { useDirection } from '@/lib/motion';
 
 const QuickAddSheet = lazy(() => import('@/features/quickAdd/QuickAddSheet'));
+
+const MONTH_SWIPE_THRESHOLD_PX = 56;
+const SWIPE_EXCLUDED_SELECTOR =
+  '[data-entry-row], button, a, input, textarea, select, [data-testid="payslip-banners"], [data-testid="app-bottom-tabbar"], [data-testid="app-top-header"], [role="dialog"], [aria-modal="true"]';
 
 interface NavTab {
   to: string;
@@ -91,6 +96,115 @@ function AppShell() {
 
   const activeTabIndex = getActiveTabIndex(location.pathname);
   const isHomeRoute = activeTabIndex === 0;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const swipeWrapperRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const activePointersRef = useRef<Set<number>>(new Set());
+
+  // Reset swipe tracking if navigating away from Home
+  useEffect(() => {
+    if (!isHomeRoute) {
+      swipeStartRef.current = null;
+      activePointersRef.current.clear();
+    }
+  }, [isHomeRoute]);
+
+  // Dev-only sanity check: ensure the swipe wrapper covers the empty strip 24px above the bottom nav on Home
+  useEffect(() => {
+    if (!import.meta.env.DEV || !isHomeRoute) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const wrapper = swipeWrapperRef.current;
+      const nav = document.querySelector('[data-testid="app-bottom-tabbar"]');
+      if (!wrapper || !nav) return;
+      const cx = Math.round(window.innerWidth / 2);
+      const cy = Math.round(nav.getBoundingClientRect().top - 24);
+      if (cy <= 0) return;
+      const hit = document.elementFromPoint(cx, cy);
+      if (!hit || !wrapper.contains(hit)) {
+        // eslint-disable-next-line no-console
+        console.warn('[Paisa] Home swipe wrapper does not cover point 24px above bottom nav', {
+          cx,
+          cy,
+          hit,
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isHomeRoute, location.search]);
+
+  const handleHomeSwipeStart = (event: PointerEvent<HTMLDivElement>) => {
+    if (!isHomeRoute) return;
+    if (
+      event.pointerType !== 'touch' &&
+      event.pointerType !== 'pen' &&
+      event.pointerType !== 'mouse'
+    ) {
+      return;
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+    activePointersRef.current.add(event.pointerId);
+    // Multi-touch cancels any in-progress horizontal swipe
+    if (activePointersRef.current.size > 1 || !event.isPrimary) {
+      swipeStartRef.current = null;
+      return;
+    }
+
+    if (open) return;
+    if (
+      typeof document !== 'undefined' &&
+      document.querySelector('[role="dialog"], [aria-modal="true"]')
+    ) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(SWIPE_EXCLUDED_SELECTOR)) {
+      return;
+    }
+
+    swipeStartRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+    };
+  };
+
+  const handleHomeSwipeEnd = (event: PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(event.pointerId);
+    const start = swipeStartRef.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    swipeStartRef.current = null;
+    if (!isHomeRoute) return;
+
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (
+      Math.abs(dx) >= MONTH_SWIPE_THRESHOLD_PX &&
+      Math.abs(dx) > Math.abs(dy) * 1.4
+    ) {
+      const currentMonth = currentMonthKeyIST();
+      const paramMonth = searchParams.get('month');
+      const monthKey =
+        paramMonth && isValidMonthKey(paramMonth) ? paramMonth : currentMonth;
+      const nextMonth = shiftMonthKey(monthKey, dx < 0 ? 1 : -1);
+      setSearchParams((prev) => {
+        const updated = new URLSearchParams(prev);
+        if (nextMonth === currentMonth) {
+          updated.delete('month');
+        } else {
+          updated.set('month', nextMonth);
+        }
+        return updated;
+      });
+    }
+  };
+
+  const handleHomeSwipeCancel = (event: PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(event.pointerId);
+    if (swipeStartRef.current?.pointerId === event.pointerId) {
+      swipeStartRef.current = null;
+    }
+  };
 
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
@@ -135,19 +249,30 @@ function AppShell() {
           </div>
         ) : null}
 
-        {/* Main Content — overflow-x: clip prevents horizontal overflow during slides */}
-        <main
-          className="flex flex-1 flex-col overflow-x-clip px-3 pt-4 min-[360px]:px-4"
-          style={{
-            paddingBottom: isHomeRoute
-              ? 'calc(var(--tabbar-height) + var(--safe-bottom))'
-              : 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
-            paddingLeft: 'max(0.75rem, var(--safe-left))',
-            paddingRight: 'max(0.75rem, var(--safe-right))',
-          }}
+        {/* App shell content wrapper between header and bottom nav — hosts Home horizontal month swipe */}
+        <div
+          ref={swipeWrapperRef}
+          data-testid="app-shell-content"
+          className="flex flex-1 flex-col min-h-0"
+          style={isHomeRoute ? { touchAction: 'pan-y' } : undefined}
+          onPointerDown={isHomeRoute ? handleHomeSwipeStart : undefined}
+          onPointerUp={isHomeRoute ? handleHomeSwipeEnd : undefined}
+          onPointerCancel={isHomeRoute ? handleHomeSwipeCancel : undefined}
         >
-          <AnimatedOutlet tabIndex={activeTabIndex} />
-        </main>
+          {/* Main Content — overflow-x: clip prevents horizontal overflow during slides */}
+          <main
+            className="flex flex-1 flex-col overflow-x-clip px-3 pt-4 min-[360px]:px-4"
+            style={{
+              paddingBottom: isHomeRoute
+                ? 'calc(var(--tabbar-height) + var(--safe-bottom))'
+                : 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
+              paddingLeft: 'max(0.75rem, var(--safe-left))',
+              paddingRight: 'max(0.75rem, var(--safe-right))',
+            }}
+          >
+            <AnimatedOutlet tabIndex={activeTabIndex} />
+          </main>
+        </div>
 
         {/* Floating + Action Button anchored bottom-right inside the 480px column */}
         <div

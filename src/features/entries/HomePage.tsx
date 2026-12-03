@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent,
 } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
@@ -59,14 +58,12 @@ interface DayGroup {
 
 const ExportDialog = lazy(() => import('@/features/export/ExportDialog'));
 
-const MONTH_SWIPE_THRESHOLD_PX = 56;
-
 // Tracks months already viewed this session so row entrance stagger only plays
 // on the first visit to a switched month (never on initial app load or sync refresh).
 const visitedMonthsThisSession = new Set<string>();
 
 export function HomePage() {
-  const { open: quickAddOpen, openQuickAdd, openQuickAddPrefilled, openEditEntry, showToast } = useQuickAdd();
+  const { openQuickAdd, openQuickAddPrefilled, openEditEntry, showToast } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentMonth, today, greeting, todayDisplay } = useLiveISTClock();
@@ -196,58 +193,11 @@ export function HomePage() {
     );
   };
 
-  // Horizontal swipe gesture on the month header / summary card / empty area
-  const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
-
-  const handleMonthSwipeStart = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 && event.pointerType === 'mouse') return;
-    if (quickAddOpen || exportOpen) return;
-    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) return;
-    const target = event.target as HTMLElement | null;
-    if (
-      target?.closest(
-        '[data-entry-row], button, a, input, textarea, select, [data-testid="payslip-banners"], [data-testid="app-bottom-tabbar"], [role="dialog"]'
-      )
-    ) {
-      return;
-    }
-    swipeStartRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      pointerId: event.pointerId,
-    };
-  };
-
-  const handleMonthSwipeEnd = (event: PointerEvent<HTMLDivElement>) => {
-    const start = swipeStartRef.current;
-    swipeStartRef.current = null;
-    if (!start || start.pointerId !== event.pointerId) return;
-
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-
-    if (
-      Math.abs(dx) >= MONTH_SWIPE_THRESHOLD_PX &&
-      Math.abs(dx) > Math.abs(dy) * 1.4
-    ) {
-      if (dx < 0) {
-        handleShiftMonth(1); // Swipe left -> next month
-      } else {
-        handleShiftMonth(-1); // Swipe right -> previous month
-      }
-    }
-  };
-
   return (
     <div
       data-testid="home-month-view"
       className="flex flex-1 min-h-0 flex-col gap-5"
-      onPointerDown={handleMonthSwipeStart}
-      onPointerUp={handleMonthSwipeEnd}
-      onPointerCancel={() => {
-        swipeStartRef.current = null;
-      }}
-      style={{ touchAction: 'pan-y', paddingBottom: '6.5rem' }}
+      style={{ paddingBottom: '6.5rem' }}
     >
       {/* New payslip banners (email / share only, max 2 stacked + "+N more") */}
       {newPayslipBanners.length > 0 ? (
@@ -327,8 +277,11 @@ export function HomePage() {
         </p>
       </div>
 
-      {/* Month Switcher — fixed 44px row height, entries line fixed at h-4 */}
-      <div className="flex h-11 items-center justify-between gap-1.5">
+      {/* Month Switcher — fixed 44px row height, entries line fixed at h-5 (overflow-y-visible so back-to-month pill never clips) */}
+      <div
+        data-testid="home-month-header"
+        className="flex h-11 items-center justify-between gap-1.5"
+      >
         <Button
           variant="secondary"
           size="icon"
@@ -338,7 +291,10 @@ export function HomePage() {
           <ChevronLeft className="h-5 w-5" />
         </Button>
 
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden text-center">
+        <div
+          data-testid="home-month-title-col"
+          className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-x-clip overflow-y-visible text-center"
+        >
           <h1
             key={monthKey}
             className={cn(
@@ -349,7 +305,7 @@ export function HomePage() {
           >
             {formatMonthYear(monthKey)}
           </h1>
-          <div className="flex h-4 items-center gap-1.5">
+          <div className="flex h-5 items-center gap-1.5">
             <p className="text-xs font-medium text-ink-muted tabular-money whitespace-nowrap">
               {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
             </p>
@@ -358,9 +314,13 @@ export function HomePage() {
                 type="button"
                 onClick={() => setMonth(currentMonth)}
                 aria-label="Go to current month"
-                className="-my-2 inline-flex min-h-[44px] items-center px-1 cursor-pointer"
+                data-testid="back-to-current-month-btn"
+                className="-my-3 inline-flex min-h-[44px] items-center px-1 cursor-pointer"
               >
-                <span className="inline-flex items-center gap-1 rounded-full border border-brand/40 px-2.5 py-0.5 text-[11px] font-bold text-brand whitespace-nowrap">
+                <span
+                  data-testid="back-to-current-month-pill"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand/40 px-2.5 py-0.5 text-[11px] leading-tight font-bold text-brand whitespace-nowrap"
+                >
                   <CornerUpLeft className="h-3 w-3 shrink-0" aria-hidden="true" />
                   {getMonthShortName(currentMonth)}
                   {monthKey.slice(0, 4) !== currentMonth.slice(0, 4)
