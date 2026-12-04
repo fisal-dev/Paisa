@@ -1,5 +1,7 @@
 # Paisa
 
+**Live:** https://mypaisa.pages.dev (needs your own Google Apps Script backend, see Deploy below)
+
 Personal, offline-first salary and expense tracker PWA (single user, Indian Rupees) backed by your private Google Sheet and hosted on Cloudflare Pages.
 
 - **Frontend:** React 18, Vite, strict TypeScript, Tailwind CSS v4, Dexie (IndexedDB), `vite-plugin-pwa` (Workbox), lazy Recharts (`/year`), lazy ExcelJS + jsPDF exports (loaded on click and cached for offline use).
