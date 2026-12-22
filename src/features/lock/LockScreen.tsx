@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint, Lock, RotateCcw, WifiOff } from 'lucide-react';
 import { BrandMark, Button, cn } from '@/components/ui';
 import { ApiError, hasRecentKeyedCall, warmFireAndForget } from '@/lib/api';
+import { DEMO_PIN, exitDemo, isDemo } from '@/lib/demo';
 import type { UnlockOptions } from './LockContext';
 import { PinPad } from './PinPad';
 
@@ -21,6 +22,7 @@ function fireWarmIfNeeded(): void {
 }
 
 function hasStoredBiometricV2(): boolean {
+  if (isDemo) return false;
   try {
     const raw = localStorage.getItem('paisa.biometric');
     if (!raw) return false;
@@ -278,7 +280,9 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
             <span>
               {deviceLocked
                 ? 'Device locked — reset required'
-                : 'Enter your 4-digit PIN to unlock'}
+                : isDemo
+                  ? `Demo PIN: ${DEMO_PIN}`
+                  : 'Enter your 4-digit PIN to unlock'}
             </span>
           </p>
         </div>
@@ -362,12 +366,12 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
           <button
             type="button"
             data-testid="forgot-pin-reset-btn"
-            onClick={() => setResetOpen(true)}
+            onClick={() => (isDemo ? exitDemo() : setResetOpen(true))}
             disabled={exiting}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-ink-muted paisa-hover-muted paisa-press cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Forgot PIN? Reset this device</span>
+            <span>{isDemo ? 'Exit demo' : 'Forgot PIN? Reset this device'}</span>
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { clearRuntimeCredentials } from '@/lib/api';
 import { deleteAllLocalDatabases } from '@/lib/db';
+import { exitDemo, isDemo } from '@/lib/demo';
 import { clearDeviceRecord, getDeviceRecord } from '@/lib/deviceRecord';
 import { clearThemePreference } from '@/lib/theme';
 
@@ -16,6 +17,10 @@ export function isDeviceConfigured(): boolean {
  * in-memory credentials & keys) so the app returns cleanly to Setup.
  */
 export async function resetDeviceData(): Promise<void> {
+  if (isDemo) {
+    exitDemo();
+    return;
+  }
   clearRuntimeCredentials();
   clearDeviceRecord();
   localStorage.removeItem(BIOMETRIC_STORAGE_KEY);

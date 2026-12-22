@@ -9,6 +9,7 @@ import {
   type DataKeyBundle,
 } from '@/lib/crypto';
 import { unlockEncryptedStore } from '@/lib/db';
+import { isDemo } from '@/lib/demo';
 
 export const BIOMETRIC_STORAGE_KEY = 'paisa.biometric';
 
@@ -79,6 +80,7 @@ function extractPrfFirstBytes(credential: PublicKeyCredential): Uint8Array<Array
 }
 
 export function getStoredBiometric(): StoredBiometricV2 | null {
+  if (isDemo) return null;
   try {
     const raw = localStorage.getItem(BIOMETRIC_STORAGE_KEY);
     if (!raw) return null;
@@ -110,6 +112,7 @@ export function isBiometricEnabled(): boolean {
 }
 
 export function clearBiometricCredential(): void {
+  if (isDemo) return;
   try {
     localStorage.removeItem(BIOMETRIC_STORAGE_KEY);
   } catch {
@@ -119,6 +122,7 @@ export function clearBiometricCredential(): void {
 
 export async function isPlatformBiometricAvailable(): Promise<boolean> {
   if (
+    isDemo ||
     typeof window === 'undefined' ||
     typeof navigator === 'undefined' ||
     !navigator.credentials ||

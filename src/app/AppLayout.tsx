@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent
 import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { AlertTriangle, BarChart3, FileText, Home, Plus, Settings } from 'lucide-react';
 import { BrandMark, cn } from '@/components/ui';
+import { DemoBar } from '@/features/demo/DemoBar';
 import { useLock } from '@/features/lock/LockContext';
 import { QuickAddProvider, useQuickAdd } from '@/features/quickAdd/QuickAddContext';
 import { UndoToast } from '@/features/quickAdd/UndoToast';
@@ -9,6 +10,7 @@ import { getNewPayslipBannerItems } from '@/features/slips/slipSalaryHelpers';
 import { SyncBadge } from '@/features/sync/SyncBadge';
 import { currentMonthKeyIST, isValidMonthKey, shiftMonthKey } from '@/lib/dates';
 import { useDismissedSlipIds, useEntries, useSlips } from '@/lib/db';
+import { isDemo } from '@/lib/demo';
 import { useDirection } from '@/lib/motion';
 
 const QuickAddSheet = lazy(() => import('@/features/quickAdd/QuickAddSheet'));
@@ -235,6 +237,8 @@ function AppShell() {
             <SyncBadge />
           </div>
         </header>
+
+        {isDemo ? <DemoBar /> : null}
 
         {weakKey ? (
           <div

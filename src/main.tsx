@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from '@/app/App';
 import { purgeSharedSlipsCache } from '@/features/slips/shareTarget';
+import { exitDemo, isDemo } from '@/lib/demo';
 import { initThemeListener } from '@/lib/theme';
 import './index.css';
 
@@ -22,8 +23,18 @@ if (!rootEl) {
   throw new Error('Root element #root not found');
 }
 
-createRoot(rootEl).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+function render(container: HTMLElement): void {
+  createRoot(container).render(
+    <StrictMode>
+      <App />
+    </StrictMode>
+  );
+}
+
+if (isDemo) {
+  import('@/features/demo/startDemo')
+    .then(({ startDemo }) => startDemo())
+    .then(() => render(rootEl), exitDemo);
+} else {
+  render(rootEl);
+}

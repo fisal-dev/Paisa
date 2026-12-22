@@ -1,3 +1,5 @@
+import { isDemo } from './demo';
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'paisa.theme';
@@ -8,7 +10,10 @@ function isThemePreference(value: unknown): value is ThemePreference {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
+let demoPreference: ThemePreference = 'system';
+
 export function getThemePreference(): ThemePreference {
+  if (isDemo) return demoPreference;
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
     return isThemePreference(raw) ? raw : 'system';
@@ -90,6 +95,11 @@ export function applyTheme(pref: ThemePreference, options?: { animate?: boolean 
 }
 
 export function setThemePreference(pref: ThemePreference): void {
+  if (isDemo) {
+    demoPreference = pref;
+    applyTheme(pref, { animate: true });
+    return;
+  }
   try {
     if (pref === 'system') {
       localStorage.removeItem(THEME_STORAGE_KEY);

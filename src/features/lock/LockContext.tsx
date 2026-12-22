@@ -11,6 +11,7 @@ import {
 import { flushSync } from 'react-dom';
 import { purgeSharedSlipsCache } from '@/features/slips/shareTarget';
 import { isStoreUnlocked, lockEncryptedStore } from '@/lib/db';
+import { isDemo } from '@/lib/demo';
 import { getDeviceRecord } from '@/lib/deviceRecord';
 import { isDeviceConfigured, LOCK_IDLE_TIMEOUT_MS, resetDeviceData } from './storage';
 
@@ -70,7 +71,7 @@ export function LockProvider({ children }: { children: ReactNode }) {
       if (hiddenAtRef.current === null) {
         hiddenAtRef.current = Date.now();
       }
-      if (bgLockTimerRef.current === null && isDeviceConfigured()) {
+      if (bgLockTimerRef.current === null && isDeviceConfigured() && !isDemo) {
         bgLockTimerRef.current = window.setTimeout(() => {
           bgLockTimerRef.current = null;
           if (document.visibilityState === 'hidden') {
@@ -91,7 +92,8 @@ export function LockProvider({ children }: { children: ReactNode }) {
       if (
         hiddenAt !== null &&
         Date.now() - hiddenAt >= LOCK_IDLE_TIMEOUT_MS &&
-        isDeviceConfigured()
+        isDeviceConfigured() &&
+        !isDemo
       ) {
         performLock();
       }

@@ -4,6 +4,8 @@
  * Never stores the secret key, PIN verifier, server share, or any financial data.
  */
 
+import { isDemo } from './demo';
+
 export const DEVICE_RECORD_KEY = 'paisa.device';
 
 export interface DeviceRecordV1 {
@@ -17,7 +19,10 @@ export interface DeviceRecordV1 {
   weakKey?: boolean;
 }
 
+let demoRecord: DeviceRecordV1 | null = null;
+
 export function getDeviceRecord(): DeviceRecordV1 | null {
+  if (isDemo) return demoRecord;
   try {
     const raw = localStorage.getItem(DEVICE_RECORD_KEY);
     if (!raw) return null;
@@ -50,10 +55,18 @@ export function getDeviceRecord(): DeviceRecordV1 | null {
 }
 
 export function saveDeviceRecord(record: DeviceRecordV1): void {
+  if (isDemo) {
+    demoRecord = record;
+    return;
+  }
   localStorage.setItem(DEVICE_RECORD_KEY, JSON.stringify(record));
 }
 
 export function clearDeviceRecord(): void {
+  if (isDemo) {
+    demoRecord = null;
+    return;
+  }
   localStorage.removeItem(DEVICE_RECORD_KEY);
 }
 

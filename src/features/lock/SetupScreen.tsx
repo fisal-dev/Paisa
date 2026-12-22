@@ -14,6 +14,7 @@ import { BrandMark, Button, Card } from '@/components/ui';
 import { SyncBadge } from '@/features/sync/SyncBadge';
 import { api, ApiError, type ApiCredentials } from '@/lib/api';
 import { getActiveDataKey } from '@/lib/db';
+import { enterDemo } from '@/lib/demo';
 import { setupEncryptedDevice } from './authFlow';
 import {
   isPlatformBiometricAvailable,
@@ -236,83 +237,84 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
           }`}
         >
           {step === 'credentials' ? (
-            <Card className="p-5">
-              <form onSubmit={(e) => void handleTestConnection(e)} className="flex flex-col gap-4">
-                <div>
-                  <label
-                    htmlFor="setup-api-url"
-                    className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-secondary"
-                  >
-                    <Link2 className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-                    Apps Script Web App URL
-                  </label>
-                  <input
-                    id="setup-api-url"
-                    type="url"
-                    inputMode="url"
-                    autoComplete="off"
-                    spellCheck={false}
-                    required
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    value={apiUrl}
-                    onChange={(e) => {
-                      setApiUrl(e.target.value);
-                      if (credError) setCredError(null);
-                    }}
-                    disabled={testing}
-                    className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3.5 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="setup-api-key"
-                    className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-secondary"
-                  >
-                    <KeyRound className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-                    Secret Key
-                  </label>
-                  <div className="relative">
+            <>
+              <Card className="p-5">
+                <form onSubmit={(e) => void handleTestConnection(e)} className="flex flex-col gap-4">
+                  <div>
+                    <label
+                      htmlFor="setup-api-url"
+                      className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-secondary"
+                    >
+                      <Link2 className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                      Apps Script Web App URL
+                    </label>
                     <input
-                      id="setup-api-key"
-                      type={showKey ? 'text' : 'password'}
+                      id="setup-api-url"
+                      type="url"
+                      inputMode="url"
                       autoComplete="off"
                       spellCheck={false}
                       required
-                      placeholder="Paste your 32-character secret key"
-                      value={apiKey}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      value={apiUrl}
                       onChange={(e) => {
-                        setApiKey(e.target.value);
+                        setApiUrl(e.target.value);
                         if (credError) setCredError(null);
                       }}
                       disabled={testing}
-                      className="h-11 w-full rounded-xl border border-border-subtle bg-app pl-3.5 pr-12 font-mono text-base sm:text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-border-subtle bg-app px-3.5 text-base sm:text-sm text-ink-primary placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((s) => !s)}
-                      aria-label={showKey ? 'Hide secret key' : 'Show secret key'}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="setup-api-key"
+                      className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-secondary"
                     >
-                      {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
+                      <KeyRound className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                      Secret Key
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="setup-api-key"
+                        type={showKey ? 'text' : 'password'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        required
+                        placeholder="Paste your 32-character secret key"
+                        value={apiKey}
+                        onChange={(e) => {
+                          setApiKey(e.target.value);
+                          if (credError) setCredError(null);
+                        }}
+                        disabled={testing}
+                        className="h-11 w-full rounded-xl border border-border-subtle bg-app pl-3.5 pr-12 font-mono text-base sm:text-sm text-ink-primary placeholder:font-sans placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((s) => !s)}
+                        aria-label={showKey ? 'Hide secret key' : 'Show secret key'}
+                        className="absolute right-0 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink-primary cursor-pointer"
+                      >
+                        {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                {credError ? (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-expense/25 bg-expense-soft px-3.5 py-2.5 text-xs font-semibold text-expense"
-                  >
-                    {credError}
-                  </div>
-                ) : null}
+                  {credError ? (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-expense/25 bg-expense-soft px-3.5 py-2.5 text-xs font-semibold text-expense"
+                    >
+                      {credError}
+                    </div>
+                  ) : null}
 
-                <Button type="submit" size="lg" disabled={testing} className="mt-1 w-full">
-                  {testing ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      <span>Testing connection…</span>
+                  <Button type="submit" size="lg" disabled={testing} className="mt-1 w-full">
+                    {testing ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        <span>Testing connection…</span>
                     </>
                   ) : (
                     <span>Test & Continue</span>
@@ -320,6 +322,15 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
                 </Button>
               </form>
             </Card>
+            <div className="mt-6 text-center">
+              <Button variant="secondary" size="lg" onClick={enterDemo} className="w-full">
+                Try the demo
+              </Button>
+              <p className="mt-2 text-xs text-ink-muted">
+                Look around with sample numbers. No sign-up needed.
+              </p>
+            </div>
+            </>
           ) : step === 'biometric-offer' ? (
             <Card className="flex flex-col items-center p-6 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">

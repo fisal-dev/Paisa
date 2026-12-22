@@ -11,6 +11,7 @@ import {
   readSlipBytesLocal,
   registerLockCleanup,
 } from '@/lib/db';
+import { isDemo } from '@/lib/demo';
 import type { Slip } from '@/lib/types';
 import {
   base64ToArrayBuffer,
@@ -100,8 +101,11 @@ export function useSlipFetchState(slipId: string): SlipFetchRowState {
   return states.get(slipId) ?? IDLE_STATE;
 }
 
+let demoPreSave = true;
+
 /** Device-local preference (not synced to Sheet). Default ON. */
 export function getPreSaveSlipsEnabled(): boolean {
+  if (isDemo) return demoPreSave;
   try {
     return localStorage.getItem(PRE_SAVE_STORAGE_KEY) !== '0';
   } catch {
@@ -111,7 +115,8 @@ export function getPreSaveSlipsEnabled(): boolean {
 
 export function setPreSaveSlipsEnabled(enabled: boolean): void {
   try {
-    localStorage.setItem(PRE_SAVE_STORAGE_KEY, enabled ? '1' : '0');
+    if (isDemo) demoPreSave = enabled;
+    else localStorage.setItem(PRE_SAVE_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage errors
   }

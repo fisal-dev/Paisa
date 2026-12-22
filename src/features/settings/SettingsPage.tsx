@@ -35,6 +35,7 @@ import {
 } from '@/features/slips/slipFetchQueue';
 import { useSync } from '@/features/sync/SyncContext';
 import { SyncedAgoText } from '@/features/sync/SyncedAgoText';
+import { isDemo } from '@/lib/demo';
 import {
   getThemePreference,
   setThemePreference,
@@ -452,22 +453,24 @@ export function SettingsPage() {
             <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setResetOpen(true)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-expense paisa-press cursor-pointer"
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-expense-soft text-expense">
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-expense">Reset this device</p>
-                <p className="truncate text-xs text-ink-muted">Clears config, PIN, and local data</p>
+          {isDemo ? null : (
+            <button
+              type="button"
+              onClick={() => setResetOpen(true)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left paisa-hover-expense paisa-press cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-expense-soft text-expense">
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-expense">Reset this device</p>
+                  <p className="truncate text-xs text-ink-muted">Clears config, PIN, and local data</p>
+                </div>
               </div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-expense/70" aria-hidden="true" />
-          </button>
+              <ChevronRight className="h-4 w-4 shrink-0 text-expense/70" aria-hidden="true" />
+            </button>
+          )}
         </Card>
         <p className="px-1 text-[11px] leading-relaxed text-ink-muted">
           Salary slips are stored in your private Google Drive (same trust level as your Sheet) and encrypted with your data key on this device.

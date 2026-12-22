@@ -12,6 +12,7 @@ import {
   hmacRowKeyHex,
   type DataKeyBundle,
 } from './crypto';
+import { DEMO_DB_NAME, isDemo } from './demo';
 import { getDeviceRecord } from './deviceRecord';
 import type {
   Category,
@@ -23,7 +24,7 @@ import type {
   SlipSource,
 } from './types';
 
-export const ENCRYPTED_DB_NAME = 'paisa_enc';
+export const ENCRYPTED_DB_NAME = isDemo ? DEMO_DB_NAME : 'paisa_enc';
 export const API_KEY_META_KEY = 'apiKey';
 const DISMISSED_SLIPS_META_KEY = 'dismissedSlipIds';
 

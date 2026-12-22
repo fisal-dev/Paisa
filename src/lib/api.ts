@@ -1,3 +1,4 @@
+import { isDemo } from './demo';
 import { getKnownApiUrl } from './deviceRecord';
 import type {
   ApiAction,
@@ -118,6 +119,11 @@ export async function post<TAction extends ApiAction>(
   payload?: ApiActionMap[TAction]['payload'],
   overrideCredentials?: ApiCredentials
 ): Promise<{ data: ApiActionMap[TAction]['response']; serverTime: string }> {
+  if (isDemo) {
+    const { demoPost } = await import('@/features/demo/demoServer');
+    return demoPost(action, payload ?? ({} as ApiActionMap[TAction]['payload']));
+  }
+
   const isUnkeyed = action === 'unlockDevice' || action === 'warm';
   let apiUrl: string;
   let apiKey = '';

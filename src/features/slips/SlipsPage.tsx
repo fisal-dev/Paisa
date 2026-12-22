@@ -57,6 +57,7 @@ import {
   useEntries,
   useSlips,
 } from '@/lib/db';
+import { isDemo } from '@/lib/demo';
 import { usePresence } from '@/lib/motion';
 import { useBackToClose } from '@/lib/useBackToClose';
 import type { Slip, SlipSource } from '@/lib/types';
@@ -105,6 +106,7 @@ function sourceLabel(source: SlipSource): string {
 }
 
 function requestPersistentStorageOnce(): void {
+  if (isDemo) return;
   try {
     if (localStorage.getItem(PERSIST_ASKED_KEY) === '1') return;
     localStorage.setItem(PERSIST_ASKED_KEY, '1');
