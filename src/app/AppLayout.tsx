@@ -280,7 +280,7 @@ function AppShell() {
 
         {/* Floating + Action Button anchored bottom-right inside the 480px column */}
         <div
-          className="pointer-events-none fixed inset-x-0 z-40 mx-auto w-full max-w-[480px] px-4"
+          className="paisa-fab-row pointer-events-none fixed inset-x-0 z-40 mx-auto w-full max-w-[480px] px-4"
           style={{
             bottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 1rem)',
           }}

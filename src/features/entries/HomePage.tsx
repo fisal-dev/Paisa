@@ -359,7 +359,7 @@ export function HomePage() {
       <div
         key={monthKey}
         className={cn(
-          'flex flex-col gap-5',
+          'paisa-month-body flex flex-col gap-5',
           monthDir === 'forward' && 'paisa-slide-next',
           monthDir === 'backward' && 'paisa-slide-prev'
         )}
