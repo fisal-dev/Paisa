@@ -241,7 +241,7 @@ export function SettingsPage() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-ink-primary">Sync</h2>
-            <p className="text-xs text-ink-muted">Local-first Dexie outbox to Google Sheets</p>
+            <p className="text-xs text-ink-muted">Every change is copied to your Google Sheet</p>
           </div>
           <Badge tone={syncBadgeTone} data-testid="settings-sync-status">
             {syncBadgeLabel}
@@ -276,7 +276,7 @@ export function SettingsPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
             <span className="min-w-0 flex-1 text-xs text-ink-muted">
-              Auto-syncs on unlock, online, 60s, and 1s after save
+              Syncs by itself after every change
             </span>
             <Button
               variant="secondary"
@@ -308,7 +308,7 @@ export function SettingsPage() {
                   Pre-save latest payslips for offline
                 </p>
                 <p className="truncate text-xs text-ink-muted">
-                  Quietly caches the 3 newest slips on this device
+                  Keeps the 3 newest slips on this device
                 </p>
               </div>
             </div>
@@ -473,7 +473,7 @@ export function SettingsPage() {
           )}
         </Card>
         <p className="px-1 text-[11px] leading-relaxed text-ink-muted">
-          Salary slips are stored in your private Google Drive (same trust level as your Sheet) and encrypted with your data key on this device.
+          Salary slips are stored in your private Google Drive and encrypted on this device.
         </p>
       </section>
 

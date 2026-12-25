@@ -202,7 +202,7 @@ export function CategoryDonutChart({ data, totalSpent }: CategoryDonutChartProps
   return (
     <div className="relative mx-auto h-[200px] w-full max-w-[240px]" data-testid="year-donut-chart">
       <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
+        <PieChart accessibilityLayer={false}>
           <Pie
             data={chartData}
             dataKey="amount"
@@ -214,6 +214,7 @@ export function CategoryDonutChart({ data, totalSpent }: CategoryDonutChartProps
             paddingAngle={chartData.length > 1 ? 2 : 0}
             stroke="none"
             isAnimationActive={false}
+            rootTabIndex={-1}
           >
             {chartData.map((entry) => (
               <Cell key={entry.name} fill={entry.hex} />

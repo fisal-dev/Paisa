@@ -269,33 +269,13 @@ function AppShell() {
             style={{
               paddingBottom: isHomeRoute
                 ? 'calc(var(--tabbar-height) + var(--safe-bottom))'
-                : 'calc(var(--tabbar-height) + var(--safe-bottom) + 6.5rem)',
+                : 'calc(var(--tabbar-height) + var(--safe-bottom) + 1.5rem)',
               paddingLeft: 'max(0.75rem, var(--safe-left))',
               paddingRight: 'max(0.75rem, var(--safe-right))',
             }}
           >
             <AnimatedOutlet tabIndex={activeTabIndex} />
           </main>
-        </div>
-
-        {/* Floating + Action Button anchored bottom-right inside the 480px column */}
-        <div
-          className="paisa-fab-row pointer-events-none fixed inset-x-0 z-40 mx-auto w-full max-w-[480px] px-4"
-          style={{
-            bottom: 'calc(var(--tabbar-height) + var(--safe-bottom) + 1rem)',
-          }}
-        >
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={openQuickAdd}
-              aria-label="Quick add entry"
-              className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-on paisa-press paisa-hover-brand paisa-hover-lift cursor-pointer"
-              style={{ boxShadow: 'var(--shadow-fab)' }}
-            >
-              <Plus className="h-7 w-7 stroke-[2.5]" aria-hidden="true" />
-            </button>
-          </div>
         </div>
 
         {/* Solid Opaque Fixed Bottom Tab Bar — never animates; active pill slides via transform */}
@@ -308,19 +288,31 @@ function AppShell() {
             paddingBottom: 'var(--safe-bottom)',
           }}
         >
-          <div className="relative grid h-16 grid-cols-4 items-center px-1.5 min-[360px]:px-2">
+          <div className="relative grid h-16 grid-cols-5 items-center px-1.5 min-[360px]:px-2">
             {/* Sliding active pill indicator (--dur-base ease-out) */}
             <div
               aria-hidden="true"
-              className="paisa-tab-pill pointer-events-none absolute top-[10px] left-1.5 flex w-[calc((100%-0.75rem)/4)] justify-center min-[360px]:left-2 min-[360px]:w-[calc((100%-1rem)/4)]"
-              style={{ transform: `translateX(${activeTabIndex * 100}%)` }}
+              className="paisa-tab-pill pointer-events-none absolute top-[10px] left-1.5 flex w-[calc((100%-0.75rem)/5)] justify-center min-[360px]:left-2 min-[360px]:w-[calc((100%-1rem)/5)]"
+              style={{ transform: `translateX(${(activeTabIndex > 1 ? activeTabIndex + 1 : activeTabIndex) * 100}%)` }}
             >
               <span className="h-7 w-11 rounded-full bg-brand-soft min-[360px]:w-12" />
             </div>
 
-            {NAV_TABS.map(({ to, label, end, icon: Icon }) => (
+            {/* Adding an entry sits in the bar itself, so it never covers an amount */}
+            <button
+              type="button"
+              onClick={openQuickAdd}
+              aria-label="Add entry"
+              className="paisa-add col-start-3 row-start-1 mx-auto flex h-12 w-12 items-center justify-center gap-2 rounded-2xl bg-brand text-sm font-bold text-brand-on paisa-press paisa-hover-brand cursor-pointer"
+            >
+              <Plus className="h-6 w-6 stroke-[2.5]" aria-hidden="true" />
+              <span className="hidden min-[768px]:inline">Add entry</span>
+            </button>
+
+            {NAV_TABS.map(({ to, label, end, icon: Icon }, i) => (
               <NavLink
                 key={to}
+                style={{ gridColumnStart: i > 1 ? i + 2 : i + 1, gridRowStart: 1 }}
                 to={to}
                 end={end}
                 className={({ isActive }) =>

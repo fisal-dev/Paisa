@@ -490,7 +490,7 @@ export function RecurringSection() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-ink-primary">Recurring Rules</h2>
-          <p className="text-xs text-ink-muted">Auto-runs daily at 6 AM IST on Apps Script</p>
+          <p className="text-xs text-ink-muted">Added by itself every morning at 6</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button

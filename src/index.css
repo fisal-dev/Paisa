@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* dark: follows the theme picked in Settings, and the phone's own theme when nothing is picked. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
 /* Self-hosted variable fonts: Latin subset only, font-display: swap + metric-matched fallbacks */
 @font-face {
   font-family: "Plus Jakarta Sans Fallback";
@@ -59,11 +71,12 @@
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #58677d;
 
   --brand-navy: #1f3864;
   --brand-navy-deep: #132444;
   --brand-primary: #1f3864;
+  --brand-ink: #1f3864;
   --brand-primary-hover: #16294a;
   --brand-primary-soft: #e6eef9;
   --brand-on-primary: #ffffff;
@@ -118,8 +131,9 @@
 
     --brand-navy: #1f3864;
     --brand-navy-deep: #11203c;
-    --brand-primary: #4f7cd6;
-    --brand-primary-hover: #6490e6;
+    --brand-primary: #4370ca;
+  --brand-ink: #a5c0f7;
+    --brand-primary-hover: #4f7cd6;
     --brand-primary-soft: #1a2d52;
     --brand-on-primary: #ffffff;
 
@@ -157,8 +171,9 @@
 
   --brand-navy: #1f3864;
   --brand-navy-deep: #11203c;
-  --brand-primary: #4f7cd6;
-  --brand-primary-hover: #6490e6;
+  --brand-primary: #4370ca;
+  --brand-ink: #a5c0f7;
+  --brand-primary-hover: #4f7cd6;
   --brand-primary-soft: #1a2d52;
   --brand-on-primary: #ffffff;
 
@@ -912,10 +927,14 @@
   }
 }
 
+/* Brand colour as text. In dark mode it is lighter than the buttons, so it stays easy to read. */
+.text-brand {
+  color: var(--brand-ink);
+}
+
 /* Anything wider than a phone: the app fills the screen, edge to edge */
 @media (min-width: 481px) {
   .paisa-app-shell,
-  .paisa-fab-row,
   [data-testid="app-bottom-tabbar"] {
     max-width: none;
     border-inline-width: 0;
@@ -968,11 +987,11 @@
     background: var(--brand-primary-soft);
   }
   [data-testid="app-shell-content"] > main {
-    padding: 24px 32px 96px !important;
+    padding: 24px 32px 48px !important;
   }
-  .paisa-fab-row {
-    bottom: 28px !important;
-    padding-inline: 32px;
+  .paisa-add {
+    width: 100%;
+    margin-bottom: 12px;
   }
 
   /* Year: three totals above two, so no amount is ever cut short */
