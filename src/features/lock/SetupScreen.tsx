@@ -188,7 +188,7 @@ export function SetupScreen({ onSetupComplete }: SetupScreenProps) {
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
       <div
-        className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
+        className="paisa-full mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
         style={{
           boxShadow: 'var(--shadow-shell)',
           paddingTop: 'calc(1rem + var(--safe-top))',

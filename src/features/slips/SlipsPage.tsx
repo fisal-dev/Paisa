@@ -852,7 +852,7 @@ export function SlipsPage() {
                 </span>
               </div>
 
-              <Card padded={false} className="divide-y divide-border-subtle overflow-hidden">
+              <Card padded={false} className="paisa-slip-list divide-y divide-border-subtle overflow-hidden">
                 {yearSlips.map((slip) => {
                   const isCached = cachedIds.has(slip.id);
                   const linkedEntry = findLinkedEntryForSlip(slip, allEntries);

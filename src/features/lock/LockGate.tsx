@@ -10,7 +10,7 @@ const SetupScreen = lazy(() => import('./SetupScreen'));
 function GateFallback() {
   return (
     <div className="min-h-[100dvh] w-full bg-canvas">
-      <div className="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-app sm:border-x sm:border-border-subtle" />
+      <div className="paisa-full mx-auto min-h-[100dvh] w-full max-w-[480px] bg-app sm:border-x sm:border-border-subtle" />
     </div>
   );
 }

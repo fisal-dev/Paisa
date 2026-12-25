@@ -912,11 +912,25 @@
   }
 }
 
-/* Laptop layout: the tab bar becomes a side menu and each page uses the width.
-   Phones and tablets are untouched; everything here starts at 1024px. */
-@media (min-width: 1024px) {
+/* Anything wider than a phone: the app fills the screen, edge to edge */
+@media (min-width: 481px) {
+  .paisa-app-shell,
+  .paisa-fab-row,
+  [data-testid="app-bottom-tabbar"] {
+    max-width: none;
+    border-inline-width: 0;
+  }
+  /* PIN, setup and error screens: full background, their content stays in the middle */
+  .paisa-full {
+    max-width: none;
+    border-inline-width: 0;
+    padding-inline: max(20px, calc((100% - 440px) / 2)) !important;
+  }
+}
+
+/* Tablets and up: the tab bar becomes a side menu and each page uses the width */
+@media (min-width: 768px) {
   .paisa-app-shell {
-    max-width: 1200px;
     padding-left: 216px;
   }
   .paisa-app-shell > [data-testid="app-top-header"] {
@@ -926,10 +940,9 @@
     padding-inline: 24px;
   }
   [data-testid="app-bottom-tabbar"] {
-    inset: 57px auto 0 max(0px, calc((100% - 1200px) / 2));
+    inset: 57px auto 0 0;
     margin: 0;
     width: 216px;
-    max-width: none;
     border-width: 0 1px 0 0;
     box-shadow: none !important;
   }
@@ -959,10 +972,37 @@
   }
   .paisa-fab-row {
     bottom: 28px !important;
-    max-width: 1200px;
     padding-inline: 32px;
   }
 
+  /* Year: three totals above two, so no amount is ever cut short */
+  section[aria-label="Annual key metrics"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  section[aria-label="Annual key metrics"] > * {
+    grid-column: span 2;
+  }
+  section[aria-label="Annual key metrics"] > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  /* Adding an entry opens in the middle of the screen, not at its bottom edge */
+  .paisa-sheet-backdrop {
+    align-items: center !important;
+  }
+  .paisa-sheet-panel {
+    border-radius: 24px;
+    transform: translateY(20px);
+    opacity: 0;
+    transition: transform var(--dur-sheet-exit) var(--ease-out), opacity var(--dur-sheet-exit) var(--ease-out);
+  }
+  .paisa-sheet-panel[data-state="open"] {
+    opacity: 1;
+    transition: transform var(--dur-sheet) var(--ease-out), opacity var(--dur-sheet) var(--ease-out);
+  }
+}
+
+@media (min-width: 1024px) {
   /* Home: the month's totals stay beside the entries */
   .paisa-month-body {
     display: grid;
@@ -975,7 +1015,7 @@
     top: 81px;
   }
 
-  /* Year: totals in one row, charts side by side */
+  /* Year: charts side by side */
   [data-testid="animated-route-view"] > div:has([data-testid="kpi-income"]) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -992,31 +1032,58 @@
   [data-testid="animated-route-view"] > div:has([data-testid="kpi-income"]) {
     grid-auto-flow: dense;
   }
-  section[aria-label="Annual key metrics"] {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr);
+}
+
+@media (min-width: 1200px) {
+  /* Year: all five totals in one row */
+  section[aria-label="Annual key metrics"] > :nth-child(n) {
+    grid-column: span 1;
   }
   section[aria-label="Annual key metrics"] > [data-testid="kpi-avg-monthly"] {
-    grid-column: auto;
+    grid-column: span 2;
   }
 
-  /* Lists and forms read best at a comfortable width */
-  [data-testid="animated-route-view"] > div:not(:has([data-testid="kpi-income"], .paisa-month-body)) {
-    max-width: 760px;
-    width: 100%;
+  /* Settings: sections in two columns under the title */
+  .paisa-settings {
+    display: block;
+    columns: 2;
+    column-gap: 28px;
+  }
+  .paisa-settings > * {
+    break-inside: avoid;
+    margin-bottom: 24px;
+  }
+  .paisa-settings > :first-child {
+    column-span: all;
   }
 
-  /* Adding an entry opens in the middle of the screen, not at its bottom edge */
-  .paisa-sheet-backdrop {
-    align-items: center !important;
+  /* Slips: two to a row */
+  .paisa-slip-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .paisa-sheet-panel {
-    border-radius: 24px;
-    transform: translateY(20px);
-    opacity: 0;
-    transition: transform var(--dur-sheet-exit) var(--ease-out), opacity var(--dur-sheet-exit) var(--ease-out);
+  .paisa-slip-list > :nth-child(n) {
+    border-width: 0 0 1px;
+    border-color: var(--border-subtle);
   }
-  .paisa-sheet-panel[data-state="open"] {
-    opacity: 1;
-    transition: transform var(--dur-sheet) var(--ease-out), opacity var(--dur-sheet) var(--ease-out);
+  .paisa-slip-list > :nth-child(odd) {
+    border-right-width: 1px;
+  }
+  .paisa-slip-list > :last-child,
+  .paisa-slip-list > :nth-last-child(2):nth-child(odd) {
+    border-bottom-width: 0;
+  }
+}
+
+@media (min-width: 1400px) {
+  /* Home: the days run down two columns instead of one long stretched list */
+  .paisa-month-body > [aria-label="Entries"]:has(> :nth-child(2)) {
+    display: block;
+    columns: 2;
+    column-gap: 24px;
+  }
+  .paisa-month-body > [aria-label="Entries"]:has(> :nth-child(2)) > * {
+    break-inside: avoid;
+    margin-bottom: 16px;
   }
 }

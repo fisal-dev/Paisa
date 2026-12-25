@@ -46,7 +46,7 @@ class AppErrorBoundaryInner extends Component<InnerProps, InnerState> {
     return (
       <div className="min-h-[100dvh] w-full bg-canvas">
         <div
-          className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col items-center justify-center bg-app px-6 text-center sm:border-x sm:border-border-subtle"
+          className="paisa-full mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col items-center justify-center bg-app px-6 text-center sm:border-x sm:border-border-subtle"
           style={{
             boxShadow: 'var(--shadow-shell)',
             paddingTop: 'calc(2rem + var(--safe-top))',

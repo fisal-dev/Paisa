@@ -260,7 +260,7 @@ export function LockScreen({ onUnlock, onResetDevice, exiting = false }: LockScr
       )}
     >
       <div
-        className="paisa-lock-shell mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
+        className="paisa-lock-shell paisa-full mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col justify-between bg-app px-5 sm:border-x sm:border-border-subtle"
         style={{
           boxShadow: 'var(--shadow-shell)',
           paddingTop: 'max(1rem, calc(2rem + var(--safe-top)))',
